@@ -1,61 +1,73 @@
+"""
+monitor.py — O "motor" do sistema: junta iFood + banco + alertas.
+
+Fluxo de cada checagem (run_once):
+  1. check_watches(): para cada loja, baixa os itens e compara com o último preço
+     -> salva no histórico e manda alerta se tiver motivo (alerts.py)
+  2. check_coupons(): baixa os cupons e avisa dos que ainda não tínhamos visto
+
+loop() roda isso para sempre, a cada CHECK_INTERVAL_MIN minutos, e no meio do caminho
+lê os toques nos botões da Central (ex.: "Parar de monitorar").
+"""
 import asyncio
 import json
-import os
 import time
 
-from . import central, db
-from .ifood import (IfoodClient, IfoodError, address_coords, merchant_id_from_url, normalize_item,
-                    normalize_voucher)
+from . import alerts, central, config, db
+from .ifood import IfoodClient, IfoodError
+from .parsers import address_coords, merchant_id_from_url, parse_item, parse_voucher, store_name_from_url
 
-DEMO = os.getenv("DEMO_MODE") == "1"
-INTERVAL_MIN = max(10, int(os.getenv("CHECK_INTERVAL_MIN", "30")))  # mínimo 10 min: a API tem rate limit
-NOTIFY_COUPON_CATEGORIES = {c.strip() for c in os.getenv("NOTIFY_COUPON_CATEGORIES", "Restaurantes").split(",") if c.strip()}
-
-_client = None
+# Estado da última checagem (aparece no topo do site)
 status = {"last_run": None, "last_error": None, "running": False, "next_run": None}
 
-
-def brl(v):
-    return "—" if v is None else f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+_client = None  # cliente do iFood, criado uma vez só
 
 
-def md(s: str) -> str:
-    for ch in "*_`[":
-        s = s.replace(ch, "\\" + ch)
-    return s
-
-
-def _save_tokens(access, refresh):
+# ---------------------------------------------------------------------------
+# Cliente do iFood
+# ---------------------------------------------------------------------------
+def _save_tokens(access: str, refresh: str) -> None:
+    """Guarda os tokens renovados no banco, para sobreviver a reinícios."""
     db.kv_set("access_token", access)
     db.kv_set("refresh_token", refresh)
 
 
 def client():
+    """Devolve o cliente do iFood (ou o falso, em modo demo)."""
     global _client
-    if _client is None:
-        if DEMO:
-            from .demo import DemoClient
-            _client = DemoClient()
-        else:
-            refresh = db.kv_get("refresh_token") or os.getenv("IFOOD_REFRESH_TOKEN")
-            device = os.getenv("IFOOD_DEVICE_ID")
-            if not refresh or not device:
-                raise IfoodError("Configure IFOOD_REFRESH_TOKEN e IFOOD_DEVICE_ID no .env")
-            # se o .env mudou (token novo colado), ele vence o salvo no banco
-            if os.getenv("IFOOD_REFRESH_TOKEN") and os.getenv("IFOOD_REFRESH_TOKEN") != db.kv_get("env_refresh"):
-                db.kv_set("env_refresh", os.getenv("IFOOD_REFRESH_TOKEN"))
-                refresh = os.getenv("IFOOD_REFRESH_TOKEN")
-                db.kv_set("access_token", "")
-            _client = IfoodClient(refresh, device, db.kv_get("access_token") or None, on_tokens=_save_tokens)
+    if _client is not None:
+        return _client
+
+    if config.DEMO_MODE:
+        from .demo import DemoClient
+        _client = DemoClient()
+        return _client
+
+    if not config.IFOOD_REFRESH_TOKEN and not db.kv_get("refresh_token"):
+        raise IfoodError("Configure IFOOD_REFRESH_TOKEN e IFOOD_DEVICE_ID no .env")
+    if not config.IFOOD_DEVICE_ID:
+        raise IfoodError("Configure IFOOD_DEVICE_ID no .env")
+
+    # Qual refresh token usar? O do banco é o mais novo (o iFood troca a cada renovação).
+    # Mas se você colou um token NOVO no .env, ele vence o do banco.
+    refresh = db.kv_get("refresh_token") or config.IFOOD_REFRESH_TOKEN
+    if config.IFOOD_REFRESH_TOKEN and config.IFOOD_REFRESH_TOKEN != db.kv_get("env_refresh"):
+        db.kv_set("env_refresh", config.IFOOD_REFRESH_TOKEN)
+        db.kv_set("access_token", "")
+        refresh = config.IFOOD_REFRESH_TOKEN
+
+    _client = IfoodClient(refresh, config.IFOOD_DEVICE_ID,
+                          access_token=db.kv_get("access_token") or None, on_tokens=_save_tokens)
     return _client
 
 
-async def coords():
-    if os.getenv("LAT") and os.getenv("LON"):
-        return float(os.environ["LAT"]), float(os.environ["LON"])
-    saved = db.kv_get("coords")
-    if saved:
-        return tuple(json.loads(saved))
+async def coords() -> tuple[float, float]:
+    """Latitude/longitude: do .env, ou do cache, ou do 1º endereço da conta."""
+    if config.LAT is not None and config.LON is not None:
+        return config.LAT, config.LON
+    salvo = db.kv_get("coords")
+    if salvo:
+        return tuple(json.loads(salvo))
     c = address_coords(await client().addresses())
     if not c:
         raise IfoodError("Não achei endereço na conta; defina LAT e LON no .env")
@@ -63,89 +75,120 @@ async def coords():
     return c
 
 
-async def store_items(url_or_id: str) -> dict:
-    mid = merchant_id_from_url(url_or_id)
+# ---------------------------------------------------------------------------
+# Buscar loja (tela "Adicionar item")
+# ---------------------------------------------------------------------------
+async def store_items(link: str) -> dict:
+    """Recebe o link da loja e devolve o nome dela e os itens com preço."""
+    mid = merchant_id_from_url(link)
     if not mid:
         raise IfoodError("Link de loja inválido (não achei o ID da loja)")
-    lat, lon = await coords()
-    live, items = await asyncio.gather(client().merchant_live(mid, lat, lon), client().my_items(mid))
+
+    itens = await client().my_items(mid)
+
+    # Info da loja (nome, aberta/fechada) é só enfeite: se falhar, seguimos com os itens.
+    info = {}
+    try:
+        lat, lon = await coords()
+        info = await client().merchant_live(mid, lat, lon) or {}
+    except IfoodError as e:
+        db.log("warn", f"Info da loja {mid[:8]}: {e}")
+
     return {
         "merchant_id": mid,
-        "merchant_name": (live or {}).get("name") or "Loja",
-        "open": (live or {}).get("available"),
-        "items": [normalize_item(i) for i in items],
+        "merchant_name": info.get("name") or store_name_from_url(link),
+        "open": info.get("available"),
+        "items": [parse_item(i) for i in itens],
     }
 
 
-async def check_watches():
-    watches = db.q("SELECT * FROM watches")
-    by_store: dict[str, list] = {}
-    for w in watches:
-        by_store.setdefault(w["merchant_id"], []).append(w)
-    for mid, ws in by_store.items():
+# ---------------------------------------------------------------------------
+# Checagem de preços
+# ---------------------------------------------------------------------------
+async def check_watches() -> None:
+    # Agrupa os itens por loja: 1 requisição por loja, não por item.
+    por_loja: dict[str, list[dict]] = {}
+    for w in db.list_watches():
+        por_loja.setdefault(w["merchant_id"], []).append(w)
+
+    for mid, watches in por_loja.items():
         try:
-            items = {str(i["id"]): i for i in map(normalize_item, await client().my_items(mid))}
+            itens = {str(i["id"]): i for i in map(parse_item, await client().my_items(mid))}
         except IfoodError as e:
-            db.log("error", f"Loja {ws[0]['merchant_name']}: {e}")
-            continue
-        for w in ws:
-            it = items.get(str(w["item_id"]))
-            now = time.time()
-            if not it or it["price"] is None:
-                db.x("UPDATE watches SET available=0, last_checked=? WHERE id=?", (now, w["id"]))
-                continue
-            price, orig = it["price"], it["original_price"]
-            db.x("INSERT INTO prices VALUES(?,?,?,?)", (w["id"], now, price, orig))
-            reasons = []
-            if orig:
-                reasons.append(f"promoção: de {brl(orig)} por {brl(price)} (-{round((1 - price / orig) * 100)}%)")
-            if w["target_price"] and price <= w["target_price"]:
-                reasons.append(f"abaixo do seu alvo de {brl(w['target_price'])}")
-            if w["last_price"] and price < w["last_price"] - 0.009:
-                reasons.append(f"caiu de {brl(w['last_price'])} para {brl(price)}")
-            state = f"{price:.2f}|{orig or ''}" if reasons else None
-            db.x("UPDATE watches SET last_price=?, last_original=?, available=?, last_checked=?, alert_state=? "
-                 "WHERE id=?", (price, orig, int(it["available"]), now, state, w["id"]))
-            if reasons and state != w["alert_state"]:
-                high = bool(w["target_price"] and price <= w["target_price"])
-                await central.notify(
-                    f"🍔 *{md(w['item_name'])}*" + (f" — {md(w['merchant_name'])}" if w['merchant_name'] else "") + "\n"
-                    f"Agora: *{brl(price)}*\n" + "\n".join(f"• {r}" for r in reasons),
-                    priority="high" if high else "normal",
-                    buttons=[[{"text": "Abrir no iFood", "url": w["merchant_url"] or "https://www.ifood.com.br"}],
-                             [{"text": "Parar de monitorar", "callback_data": f"unwatch:{w['id']}"}]],
-                    payload={"watch_id": w["id"], "price": price},
-                )
+            db.log("error", f"Loja {watches[0]['merchant_name']}: {e}")
+            continue  # uma loja com erro não impede as outras
+
+        for w in watches:
+            await _check_one(w, itens.get(str(w["item_id"])))
 
 
-async def fetch_vouchers(notify=True) -> list[dict]:
+async def _check_one(w: dict, item: dict | None) -> None:
+    """Atualiza um item monitorado e avisa se for o caso."""
+    if not item or item["price"] is None:
+        db.mark_unavailable(w["id"])  # sumiu do cardápio ou está sem preço
+        return
+
+    price, original = item["price"], item["original_price"]
+    db.add_price(w["id"], price, original)
+
+    motivos = alerts.price_reasons(price, original, w["target_price"], w["last_price"])
+    assinatura = alerts.alert_signature(price, original) if motivos else None
+    db.update_watch_check(w["id"], price, original, item["available"], assinatura)
+
+    # Só avisa se tem motivo E se não é o mesmo aviso da última vez.
+    if motivos and assinatura != w["alert_state"]:
+        msg = alerts.price_message(w, price, motivos)
+        await central.notify(msg["texto"], msg["prioridade"], msg["botoes"], msg["payload"])
+
+
+# ---------------------------------------------------------------------------
+# Cupons
+# ---------------------------------------------------------------------------
+async def check_coupons(avisar: bool = True) -> list[dict]:
+    """Baixa os cupons disponíveis, salva no cache e avisa dos novos."""
     lat, lon = await coords()
-    raw = await client().vouchers(lat, lon)
-    vs = [normalize_voucher(v) for v in raw]
-    avail = [v for v in vs if v["status"] == "AVAILABLE"]
-    db.x("INSERT INTO vouchers_cache(id,json,ts) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json, ts=excluded.ts",
-         (json.dumps(avail), time.time()))
-    first = db.kv_get("vouchers_init") is None
-    seen = {r["id"] for r in db.q("SELECT id FROM seen_vouchers")}
-    new = [v for v in avail if v["id"] and v["id"] not in seen]
-    for v in new:
-        db.x("INSERT OR IGNORE INTO seen_vouchers VALUES(?,?)", (v["id"], time.time()))
+    cupons = [parse_voucher(v) for v in await client().vouchers(lat, lon)]
+    disponiveis = [c for c in cupons if c["status"] == "AVAILABLE"]
+    db.save_vouchers_cache(disponiveis)
+
+    primeira_vez = db.kv_get("vouchers_init") is None  # na 1ª vez só registra, não avisa (evita spam)
+    ja_vistos = db.seen_voucher_ids()
+    novos = [c for c in disponiveis if c["id"] and c["id"] not in ja_vistos]
+    db.mark_vouchers_seen(c["id"] for c in novos)
     db.kv_set("vouchers_init", "1")
-    relevant = [v for v in new if not NOTIFY_COUPON_CATEGORIES or v["category"] in NOTIFY_COUPON_CATEGORIES]
-    if notify and not first and relevant:
-        lines = [f"• *{md(v['label'])}* — {md(v['description'])}" for v in relevant[:10]]
-        await central.notify(f"🎟️ {len(relevant)} cupom(ns) novo(s) no iFood\n" + "\n".join(lines),
-                             buttons=[[{"text": "Abrir iFood", "url": "https://www.ifood.com.br"}]])
-    return avail
+
+    # Filtra pelas categorias escolhidas no .env (NOTIFY_COUPON_CATEGORIES)
+    if config.NOTIFY_COUPON_CATEGORIES:
+        novos = [c for c in novos if c["category"] in config.NOTIFY_COUPON_CATEGORIES]
+
+    if avisar and not primeira_vez and novos:
+        msg = alerts.coupons_message(novos)
+        await central.notify(msg["texto"], msg["prioridade"], msg["botoes"])
+    return disponiveis
 
 
-async def run_once():
+# ---------------------------------------------------------------------------
+# Botões da Central
+# ---------------------------------------------------------------------------
+async def on_button(dado: str) -> str:
+    """Trata o toque num botão da notificação. "unwatch:5" = parar de monitorar o item 5."""
+    if dado.startswith("unwatch:"):
+        db.delete_watch(int(dado.split(":")[1]))
+        return "Parei de monitorar esse item."
+    return "Ok"
+
+
+# ---------------------------------------------------------------------------
+# Execução
+# ---------------------------------------------------------------------------
+async def run_once() -> None:
+    """Uma checagem completa. Ignora se já tiver outra rodando."""
     if status["running"]:
         return
     status["running"] = True
     try:
         await check_watches()
-        await fetch_vouchers()
+        await check_coupons()
         status["last_error"] = None
     except Exception as e:
         status["last_error"] = str(e)
@@ -155,25 +198,15 @@ async def run_once():
         status["last_run"] = time.time()
 
 
-async def handle_callback(data: str) -> str:
-    if data.startswith("unwatch:"):
-        wid = int(data.split(":")[1])
-        db.x("DELETE FROM watches WHERE id=?", (wid,))
-        db.x("DELETE FROM prices WHERE watch_id=?", (wid,))
-        return "Parei de monitorar esse item."
-    return "Ok"
-
-
-async def loop():
+async def loop() -> None:
+    """Roda para sempre: checa, espera o intervalo (lendo botões a cada 30 s), repete."""
     while True:
         await run_once()
-        status["next_run"] = time.time() + INTERVAL_MIN * 60
-        # durante a espera, lê os toques nos botões da Central a cada 30 s
-        end = status["next_run"]
-        while time.time() < end:
+        status["next_run"] = time.time() + config.CHECK_INTERVAL_MIN * 60
+        while time.time() < status["next_run"]:
             if central.enabled():
                 try:
-                    await central.poll_callbacks(handle_callback)
+                    await central.poll_button_taps(on_button)
                 except Exception as e:
                     db.log("warn", f"getUpdates: {e}")
             await asyncio.sleep(30)

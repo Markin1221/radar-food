@@ -1,0 +1,222 @@
+/* ==========================================================================
+   style.css — Visual do iFood Radar (tema escuro, laranja do iFood + azul)
+   Para mudar cores, mexa só nas variáveis de :root.
+   ========================================================================== */
+
+/* ---------- Cores, espaçamentos e fontes ---------- */
+:root {
+  /* fundos e bordas */
+  --bg: #0E0B0A;          /* fundo da página */
+  --surface: #181311;     /* fundo dos cartões */
+  --surface-2: #221a17;   /* botões e abas */
+  --border: #33261f;
+
+  /* textos */
+  --fg: #F7EFEA;          /* texto principal */
+  --muted: #B5A59C;       /* texto secundário */
+  --subtle: #8a7a71;      /* texto apagado (preço riscado) */
+
+  /* cores de destaque */
+  --primary: #F97316;        /* laranja: botões principais */
+  --primary-strong: #EA580C; /* laranja no hover */
+  --on-primary: #140A03;     /* texto em cima do laranja */
+  --success: #4ADE80;  --success-bg: #0f2a1a;   /* promoção */
+  --danger: #F87171;   --danger-bg: #2c1212;    /* erro / indisponível */
+  --ring: #FDBA74;                              /* contorno de foco (teclado) */
+
+  /* tamanhos */
+  --radius: 14px;
+  --s1: 8px; --s2: 12px; --s3: 16px; --s4: 24px; --s5: 32px;
+
+  --font: 'Karla', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;  /* usada nos preços */
+}
+
+/* ---------- Base ---------- */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+}
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 8px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } /* só leitor de tela */
+
+.wrap { max-width: 880px; margin: 0 auto; padding: var(--s3) var(--s3) 96px; }
+
+/* ---------- Topo: logo, status e botões ---------- */
+header { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-bottom: var(--s3); }
+.logo {
+  display: flex; align-items: center; gap: 10px; margin-right: auto;
+  font-weight: 800; font-size: 1.35rem; letter-spacing: -.02em;
+}
+.logo svg { color: var(--primary); }
+
+.status { font-size: .875rem; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); flex: none; } /* verde = ok */
+.dot.err  { background: var(--danger); }                                                     /* vermelho = erro */
+.dot.busy { background: var(--primary); animation: pulse 1s infinite; }                      /* piscando = checando */
+@keyframes pulse { 50% { opacity: .35; } }
+
+.demo {  /* faixa azul do modo demonstração */
+  background: #172554; border: 1px solid #1e3a8a; color: #BFDBFE;
+  border-radius: 12px; padding: 10px 14px; font-size: .9rem; margin-bottom: var(--s3);
+}
+
+/* ---------- Botões ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 18px;           /* 44px = alvo de toque confortável no celular */
+  border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2);
+  cursor: pointer; font-weight: 600;
+  transition: background .15s, border-color .15s, transform .1s;
+}
+.btn:hover { border-color: #4a372d; background: #2a201c; }
+.btn:active { transform: scale(.98); }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.btn.primary:hover { background: var(--primary-strong); border-color: var(--primary-strong); }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.ghost:hover { color: var(--fg); background: var(--surface-2); }
+.btn.icon { width: 44px; padding: 0; }          /* botão só com ícone */
+.btn[disabled] { opacity: .55; cursor: progress; }
+
+/* ---------- Abas (Monitorados / Cupons) ---------- */
+.tabs {
+  display: flex; gap: 4px; padding: 4px; margin-bottom: var(--s4);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+}
+.tab {
+  flex: 1; min-height: 44px; border: 0; border-radius: 10px; background: transparent;
+  cursor: pointer; font-weight: 700; color: var(--muted);
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  transition: background .15s, color .15s;
+}
+.tab[aria-selected=true] { background: var(--surface-2); color: var(--fg); box-shadow: inset 0 -2px 0 var(--primary); }
+.count { font-size: .75rem; background: var(--border); border-radius: 99px; padding: 1px 8px; font-weight: 700; }
+
+/* ---------- Cartões e formulários ---------- */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s3); }
+h2 { font-size: 1.1rem; margin: 0 0 var(--s2); font-weight: 800; }
+label { display: block; font-weight: 600; font-size: .9rem; margin-bottom: 6px; }
+.hint { font-size: .85rem; color: var(--muted); margin: 6px 0 0; }
+.field-err { color: var(--danger); font-size: .85rem; margin-top: 6px; }
+
+input[type=text], input[type=url], input[type=number] {
+  width: 100%; min-height: 44px; padding: 10px 14px;
+  border-radius: 12px; border: 1px solid var(--border); background: var(--bg);
+  transition: border-color .15s;
+}
+input:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px #f9731633; }
+
+.row { display: flex; gap: var(--s2); align-items: flex-start; flex-wrap: wrap; }
+.row > .grow { flex: 1 1 260px; }
+.row > .btn { margin-top: 28px; }  /* alinha o botão com o campo (pula a altura do label) */
+
+/* Lista de itens da loja para escolher */
+.items { display: grid; gap: 8px; margin-top: var(--s3); }
+.pick {
+  display: flex; align-items: center; gap: var(--s2); padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+  cursor: pointer; transition: border-color .15s;
+}
+.pick:hover { border-color: #4a372d; }
+.pick input { accent-color: var(--primary); width: 18px; height: 18px; }
+.pick .name { flex: 1; font-weight: 600; }
+.pick .price-tag { font-family: var(--mono); }
+.pick:has(input:checked) { border-color: var(--primary); background: #1d120b; }  /* item escolhido */
+
+/* ---------- Cartão de item monitorado ---------- */
+.list { display: grid; gap: var(--s2); margin-top: var(--s4); }
+.watch { display: grid; grid-template-columns: 1fr auto; gap: var(--s2) var(--s3); }
+.watch .title { font-weight: 800; font-size: 1.05rem; line-height: 1.3; }
+.watch .store { color: var(--muted); font-size: .875rem; }
+.price { font-family: var(--mono); font-weight: 500; font-size: 1.5rem; letter-spacing: -.02em; text-align: right; line-height: 1.1; }
+.was { font-family: var(--mono); color: var(--subtle); text-decoration: line-through; font-size: .9rem; text-align: right; } /* preço "de" */
+
+/* rodapé do cartão: gráfico + última checagem + ações */
+.meta {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap;
+  border-top: 1px solid var(--border); padding-top: var(--s2); color: var(--muted); font-size: .85rem;
+}
+.meta .spark { flex: 1 1 160px; min-width: 120px; height: 36px; }  /* mini gráfico de preço */
+.meta .actions { margin-left: auto; display: flex; gap: 4px; }
+
+/* ---------- Etiquetas (badges) ---------- */
+.badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.badge {
+  font-size: .75rem; font-weight: 700; white-space: nowrap;
+  border-radius: 99px; padding: 2px 10px; border: 1px solid var(--border); color: var(--muted);
+}
+.badge.deal { background: var(--success-bg); color: var(--success); border-color: #1f5a35; } /* promoção */
+.badge.hot  { background: #2b1607; color: #FDBA74; border-color: #7c3a10; }                    /* alvo / vence logo */
+.badge.off  { background: var(--danger-bg); color: var(--danger); border-color: #5c2020; }    /* indisponível */
+
+/* ---------- Cupons ---------- */
+.toolbar { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); flex-wrap: wrap; }
+.toolbar .muted { color: var(--muted); font-size: .875rem; margin-right: auto; }
+
+/* filtros por categoria */
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: var(--s3); }
+.chip {
+  min-height: 36px; padding: 0 14px; border-radius: 99px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface);
+  font-weight: 600; font-size: .9rem; color: var(--muted); transition: all .15s;
+}
+.chip[aria-pressed=true] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+
+/* grade de cupons: quantas colunas couberem, mínimo 250px cada */
+.coupons { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.coupon { position: relative; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+.coupon::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--primary); } /* faixa lateral */
+.coupon.club::before { background: #A78BFA; }  /* cupom do Clube = roxo */
+.coupon .value { font-family: var(--mono); font-size: 1.4rem; font-weight: 500; color: #FDBA74; line-height: 1.2; }
+.coupon.club .value { color: #C4B5FD; }
+.coupon .desc { font-weight: 600; }
+.coupon details { font-size: .85rem; color: var(--muted); }
+.coupon summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.coupon ul { margin: 4px 0 0; padding-left: 18px; }
+.coupon .foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 6px; font-size: .85rem; color: var(--muted); }
+.code {  /* botão do código (clica para copiar) */
+  font-family: var(--mono); font-size: .8rem; background: var(--bg);
+  border: 1px dashed #4a372d; border-radius: 8px; padding: 4px 10px; min-height: 32px;
+  cursor: pointer; margin-left: auto;
+}
+
+/* ---------- Estados: vazio, carregando, aviso ---------- */
+.empty { text-align: center; padding: var(--s5) var(--s3); color: var(--muted); }
+.empty svg { color: var(--subtle); margin-bottom: 8px; }
+.skeleton {  /* "esqueleto" piscando enquanto carrega */
+  height: 120px; border-radius: var(--radius);
+  background: linear-gradient(90deg, var(--surface) 0, var(--surface-2) 50%, var(--surface) 100%);
+  background-size: 200% 100%; animation: shimmer 1.2s infinite;
+}
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+.toast {  /* aviso que sobe do rodapé ("Removido", "Código copiado"...) */
+  position: fixed; left: 50%; bottom: 24px; z-index: 9; max-width: calc(100% - 32px);
+  transform: translate(-50%, 20px); opacity: 0; transition: all .2s;
+  background: var(--fg); color: var(--bg); padding: 12px 18px; border-radius: 12px; font-weight: 600;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.err { background: var(--danger); color: #1a0505; }
+
+/* ---------- Registro de atividade (rodapé) ---------- */
+.logs { margin-top: var(--s5); font-size: .85rem; color: var(--muted); }
+.logs summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.logs ul { list-style: none; padding: 0; }
+.logs li { font-family: var(--mono); font-size: .75rem; padding: 2px 0; }
+.logs .error { color: var(--danger); }
+.logs .warn { color: #FDBA74; }
+
+/* ---------- Acessibilidade e celular ---------- */
+@media (prefers-reduced-motion: reduce) {  /* quem pediu menos animação no sistema */
+  * { animation: none !important; transition: none !important; }
+}
+@media (max-width: 520px) {
+  .price { font-size: 1.25rem; }
+  .status .label { display: none; }  /* esconde "Última checagem" para caber */
+}

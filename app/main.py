@@ -1,134 +1,167 @@
+"""
+main.py — O servidor web (FastAPI): entrega o site e as rotas /api/... que o site chama.
+
+Para rodar:  uvicorn app.main:app --port 8000   (o start.bat já faz isso)
+
+Rotas:
+  GET    /                         -> o site (static/index.html)
+  GET    /api/status               -> estado da última checagem + log
+  GET    /api/store?url=...        -> itens de uma loja (tela "Adicionar item")
+  GET    /api/watches              -> itens monitorados + histórico
+  POST   /api/watches              -> começa a monitorar um item
+  PATCH  /api/watches/{id}         -> muda o preço alvo
+  DELETE /api/watches/{id}         -> para de monitorar
+  GET    /api/coupons[?refresh=1]  -> cupons disponíveis
+  POST   /api/check                -> força uma checagem agora
+  POST   /api/test-notification    -> manda um teste para a Central
+"""
 import asyncio
-import json
-import os
 import secrets
+import sqlite3
 import time
 from pathlib import Path
 
-from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
-load_dotenv()
-
-from fastapi import Depends, FastAPI, HTTPException, Request  # noqa: E402
-from fastapi.responses import FileResponse  # noqa: E402
-from fastapi.security import HTTPBasic, HTTPBasicCredentials  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
-
-from . import central, db, monitor  # noqa: E402
-from .ifood import IfoodError  # noqa: E402
+from . import central, config, db, monitor
+from .ifood import IfoodError
 
 STATIC = Path(__file__).parent / "static"
-security = HTTPBasic(auto_error=False)
-PASSWORD = os.getenv("APP_PASSWORD")
+
+# ---------------------------------------------------------------------------
+# Senha opcional (APP_PASSWORD). Use no Render, onde o site fica público.
+# O navegador pede usuário e senha; o usuário pode ser qualquer coisa.
+# ---------------------------------------------------------------------------
+_basic = HTTPBasic(auto_error=False)
 
 
-def auth(creds: HTTPBasicCredentials | None = Depends(security)):
-    """Senha opcional (use no Render: o site fica público)."""
-    if not PASSWORD:
+def check_password(creds: HTTPBasicCredentials | None = Depends(_basic)) -> None:
+    if not config.APP_PASSWORD:
         return
-    if not creds or not secrets.compare_digest(creds.password, PASSWORD):
+    if not creds or not secrets.compare_digest(creds.password, config.APP_PASSWORD):
         raise HTTPException(401, "Senha necessária", headers={"WWW-Authenticate": "Basic"})
 
 
-app = FastAPI(title="iFood Radar", dependencies=[Depends(auth)])
+app = FastAPI(title="iFood Radar", dependencies=[Depends(check_password)])
+app.mount("/static", StaticFiles(directory=STATIC), name="static")  # css e js do site
 
 
 @app.on_event("startup")
-async def start():
-    db.db()
-    app.state.task = asyncio.create_task(monitor.loop())
+async def on_startup() -> None:
+    """Ao ligar: cria o banco e inicia o monitor em segundo plano."""
+    db.init()
+    app.state.monitor = asyncio.create_task(monitor.loop())
 
 
-def err(e: Exception):
+def _fail(e: Exception):
+    """Erro do iFood vira HTTP 502 com a mensagem (o site mostra ela)."""
     raise HTTPException(502, str(e))
 
 
+# ---------------------------------------------------------------------------
+# Site e status
+# ---------------------------------------------------------------------------
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
 
 
 @app.get("/api/status")
-def status():
-    return {**monitor.status, "interval_min": monitor.INTERVAL_MIN, "demo": monitor.DEMO,
-            "central": central.enabled(),
-            "logs": db.q("SELECT ts, level, msg FROM log ORDER BY ts DESC LIMIT 15")}
+def get_status():
+    return {
+        **monitor.status,
+        "interval_min": config.CHECK_INTERVAL_MIN,
+        "demo": config.DEMO_MODE,
+        "central": central.enabled(),
+        "logs": db.recent_logs(),
+    }
 
 
+# ---------------------------------------------------------------------------
+# Itens monitorados
+# ---------------------------------------------------------------------------
 @app.get("/api/store")
-async def store(url: str):
+async def get_store(url: str):
     try:
         return await monitor.store_items(url)
     except IfoodError as e:
-        err(e)
+        _fail(e)
 
 
-class WatchIn(BaseModel):
+class NewWatch(BaseModel):
+    """O que o site manda ao clicar em "Monitorar"."""
     merchant_id: str
     merchant_name: str | None = None
     merchant_url: str | None = None
     item_id: str
     item_name: str
-    price: float | None = None
+    price: float | None = None          # preço visto agora (vira o 1º ponto do histórico)
     target_price: float | None = None
+
+
+class TargetChange(BaseModel):
+    target_price: float | None = None   # None = remover o alvo
 
 
 @app.get("/api/watches")
-def watches():
-    ws = db.q("SELECT * FROM watches ORDER BY created_at DESC")
-    for w in ws:
-        hist = db.q("SELECT ts, price, original FROM prices WHERE watch_id=? ORDER BY ts DESC LIMIT 60", (w["id"],))
-        w["history"] = list(reversed(hist))
-        prices = [h["price"] for h in hist if h["price"] is not None]
-        w["min_price"] = min(prices) if prices else None
-    return ws
+def get_watches():
+    watches = db.list_watches()
+    for w in watches:
+        w["history"] = db.price_history(w["id"])
+        precos = [h["price"] for h in w["history"] if h["price"] is not None]
+        w["min_price"] = min(precos) if precos else None
+    return watches
 
 
 @app.post("/api/watches")
-def add_watch(w: WatchIn):
-    now = time.time()
+def create_watch(w: NewWatch):
     try:
-        wid = db.x("INSERT INTO watches(merchant_id, merchant_name, merchant_url, item_id, item_name, target_price, "
-                   "last_price, created_at, last_checked) VALUES(?,?,?,?,?,?,?,?,?)",
-                   (w.merchant_id, w.merchant_name, w.merchant_url, w.item_id, w.item_name, w.target_price,
-                    w.price, now, now if w.price else None))
-    except Exception:
+        wid = db.add_watch(w.merchant_id, w.merchant_name, w.merchant_url,
+                           w.item_id, w.item_name, w.target_price, w.price)
+    except sqlite3.IntegrityError:
         raise HTTPException(409, "Esse item já está sendo monitorado")
-    if w.price is not None:
-        db.x("INSERT INTO prices VALUES(?,?,?,?)", (wid, now, w.price, None))
     return {"id": wid}
 
 
-class TargetIn(BaseModel):
-    target_price: float | None = None
-
-
 @app.patch("/api/watches/{wid}")
-def set_target(wid: int, t: TargetIn):
-    db.x("UPDATE watches SET target_price=?, alert_state=NULL WHERE id=?", (t.target_price, wid))
+def update_target(wid: int, t: TargetChange):
+    db.set_target(wid, t.target_price)
     return {"ok": True}
 
 
 @app.delete("/api/watches/{wid}")
-def del_watch(wid: int):
-    db.x("DELETE FROM watches WHERE id=?", (wid,))
-    db.x("DELETE FROM prices WHERE watch_id=?", (wid,))
+def remove_watch(wid: int):
+    db.delete_watch(wid)
     return {"ok": True}
 
 
+# ---------------------------------------------------------------------------
+# Cupons
+# ---------------------------------------------------------------------------
+CACHE_MAX_AGE = 10 * 60  # cupons com menos de 10 min vêm do cache, sem chamar o iFood
+
+
 @app.get("/api/coupons")
-async def coupons(refresh: bool = False):
-    cache = db.q("SELECT json, ts FROM vouchers_cache WHERE id=1")
-    if refresh or not cache or time.time() - cache[0]["ts"] > 600:
+async def get_coupons(refresh: bool = False):
+    cache = db.load_vouchers_cache()
+    precisa_baixar = refresh or not cache or time.time() - cache[1] > CACHE_MAX_AGE
+    if precisa_baixar:
         try:
-            return {"coupons": await monitor.fetch_vouchers(notify=False), "ts": time.time()}
+            return {"coupons": await monitor.check_coupons(avisar=False), "ts": time.time()}
         except IfoodError as e:
             if not cache:
-                err(e)
+                _fail(e)
             db.log("warn", f"Cupons: {e} (mostrando cache)")
-    return {"coupons": json.loads(cache[0]["json"]), "ts": cache[0]["ts"]}
+    return {"coupons": cache[0], "ts": cache[1]}
 
 
+# ---------------------------------------------------------------------------
+# Ações
+# ---------------------------------------------------------------------------
 @app.post("/api/check")
 async def check_now():
     await monitor.run_once()
@@ -139,7 +172,6 @@ async def check_now():
 async def test_notification():
     if not central.enabled():
         raise HTTPException(400, "Configure CENTRAL_URL e CENTRAL_TOKEN no .env")
-    r = await central.notify("✅ iFood Radar conectado à Central", priority="low")
-    if not r:
-        raise HTTPException(502, "A Central recusou; veja os logs")
+    if not await central.notify("✅ iFood Radar conectado à Central", prioridade="low"):
+        raise HTTPException(502, "A Central recusou; veja o registro de atividade")
     return {"ok": True}

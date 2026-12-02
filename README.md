@@ -6,6 +6,26 @@ Monitora o preço de itens do iFood e os cupons da sua conta. Avisa na sua Centr
 
 Usa a API não oficial do site, mapeada em [hudsonbrendon/ha-ifood](https://github.com/hudsonbrendon/ha-ifood). Ela pode mudar sem aviso.
 
+## Estrutura do código
+```
+app/
+  config.py    -> todas as configurações (.env) num lugar só
+  db.py        -> banco SQLite: tabelas e todas as consultas
+  ifood.py     -> cliente da API do iFood (login, renovação do token, rotas)
+  parsers.py   -> converte respostas cruas do iFood em dados simples (itens, cupons)
+  alerts.py    -> regras de QUANDO avisar e o TEXTO das notificações
+  central.py   -> envio para a Central de Notificações + leitura dos botões
+  monitor.py   -> o "motor": checa preços e cupons em loop
+  main.py      -> servidor web e rotas /api/...
+  demo.py      -> cliente falso para DEMO_MODE=1
+  static/
+    index.html -> estrutura do site
+    style.css  -> visual (cores em :root)
+    app.js     -> lógica do site
+```
+Para mudar quando chega alerta ou o texto da mensagem, edite `app/alerts.py`.
+Se o iFood mudar o formato dos preços ou dos cupons, ajuste `app/parsers.py`.
+
 ## Limite importante
 O iFood só libera o preço dos itens que **você já pediu** naquela loja. O cardápio completo não tem rota aberta.
 
