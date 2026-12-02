@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: ifood-radar
+    runtime: python
+    plan: starter            # o free dorme sem acesso e perde o banco; ver README
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: DB_PATH
+        value: /var/data/radar.db
+      - key: IFOOD_REFRESH_TOKEN
+        sync: false
+      - key: IFOOD_DEVICE_ID
+        sync: false
+      - key: CENTRAL_URL
+        sync: false
+      - key: CENTRAL_TOKEN
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: CHECK_INTERVAL_MIN
+        value: "30"

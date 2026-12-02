@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>iFood Radar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Karla:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0E0B0A; --surface:#181311; --surface-2:#221a17; --border:#33261f;
+  --fg:#F7EFEA; --muted:#B5A59C; --subtle:#8a7a71;
+  --primary:#F97316; --primary-strong:#EA580C; --on-primary:#140A03;
+  --accent:#60A5FA; --success:#4ADE80; --success-bg:#0f2a1a; --danger:#F87171; --danger-bg:#2c1212;
+  --ring:#FDBA74; --radius:14px; --s1:8px; --s2:12px; --s3:16px; --s4:24px; --s5:32px;
+  --font:'Karla',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:16px;line-height:1.5}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:8px}
+.wrap{max-width:880px;margin:0 auto;padding:var(--s3) var(--s3) 96px}
+header{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;margin-bottom:var(--s3)}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:1.35rem;letter-spacing:-.02em;margin-right:auto}
+.logo svg{color:var(--primary)}
+.status{font-size:.875rem;color:var(--muted);display:flex;align-items:center;gap:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--success);flex:none}
+.dot.err{background:var(--danger)} .dot.busy{background:var(--primary);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--border);background:var(--surface-2);cursor:pointer;font-weight:600;transition:background .15s,border-color .15s,transform .1s}
+.btn:hover{border-color:#4a372d;background:#2a201c}
+.btn:active{transform:scale(.98)}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.btn.primary:hover{background:var(--primary-strong);border-color:var(--primary-strong)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover{color:var(--fg);background:var(--surface-2)}
+.btn.icon{width:44px;padding:0}
+.btn[disabled]{opacity:.55;cursor:progress}
+.tabs{display:flex;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:4px;margin-bottom:var(--s4)}
+.tab{flex:1;min-height:44px;border:0;background:transparent;border-radius:10px;cursor:pointer;font-weight:700;color:var(--muted);display:flex;align-items:center;justify-content:center;gap:8px;transition:background .15s,color .15s}
+.tab[aria-selected=true]{background:var(--surface-2);color:var(--fg);box-shadow:inset 0 -2px 0 var(--primary)}
+.count{font-size:.75rem;background:var(--border);border-radius:99px;padding:1px 8px;font-weight:700}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--s3)}
+h2{font-size:1.1rem;margin:0 0 var(--s2);font-weight:800}
+label{display:block;font-weight:600;font-size:.9rem;margin-bottom:6px}
+.hint{font-size:.85rem;color:var(--muted);margin:6px 0 0}
+input[type=text],input[type=url],input[type=number]{width:100%;min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid var(--border);background:var(--bg);transition:border-color .15s}
+input:focus{border-color:var(--primary);outline:none;box-shadow:0 0 0 3px #f9731633}
+.row{display:flex;gap:var(--s2);align-items:flex-end;flex-wrap:wrap}
+.row>.grow{flex:1 1 260px}
+.field-err{color:var(--danger);font-size:.85rem;margin-top:6px}
+.items{display:grid;gap:8px;margin-top:var(--s3)}
+.pick{display:flex;align-items:center;gap:var(--s2);padding:12px 14px;border:1px solid var(--border);border-radius:12px;cursor:pointer;background:var(--bg);transition:border-color .15s}
+.pick:hover{border-color:#4a372d}
+.pick input{accent-color:var(--primary);width:18px;height:18px}
+.pick .name{flex:1;font-weight:600}
+.pick:has(input:checked){border-color:var(--primary);background:#1d120b}
+.list{display:grid;gap:var(--s2);margin-top:var(--s4)}
+.watch{display:grid;grid-template-columns:1fr auto;gap:var(--s2) var(--s3)}
+.watch .title{font-weight:800;font-size:1.05rem;line-height:1.3}
+.watch .store{color:var(--muted);font-size:.875rem}
+.price{font-family:var(--mono);font-weight:500;font-size:1.5rem;letter-spacing:-.02em;text-align:right;line-height:1.1}
+.was{font-family:var(--mono);color:var(--subtle);text-decoration:line-through;font-size:.9rem;text-align:right}
+.badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.badge{font-size:.75rem;font-weight:700;border-radius:99px;padding:2px 10px;border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+.badge.deal{background:var(--success-bg);color:var(--success);border-color:#1f5a35}
+.badge.hot{background:#2b1607;color:#FDBA74;border-color:#7c3a10}
+.badge.off{background:var(--danger-bg);color:var(--danger);border-color:#5c2020}
+.meta{grid-column:1/-1;display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;border-top:1px solid var(--border);padding-top:var(--s2);color:var(--muted);font-size:.85rem}
+.meta .spark{flex:1 1 160px;min-width:120px;height:36px}
+.meta .actions{margin-left:auto;display:flex;gap:4px}
+.empty{text-align:center;padding:var(--s5) var(--s3);color:var(--muted)}
+.empty svg{color:var(--subtle);margin-bottom:8px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:var(--s3)}
+.chip{min-height:36px;padding:0 14px;border-radius:99px;border:1px solid var(--border);background:var(--surface);cursor:pointer;font-weight:600;font-size:.9rem;color:var(--muted);transition:all .15s}
+.chip[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.coupons{display:grid;gap:var(--s2);grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.coupon{position:relative;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+.coupon::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--primary)}
+.coupon.club::before{background:#A78BFA}
+.coupon .value{font-family:var(--mono);font-size:1.4rem;font-weight:500;color:#FDBA74;line-height:1.2}
+.coupon.club .value{color:#C4B5FD}
+.coupon .desc{font-weight:600}
+.coupon details{font-size:.85rem;color:var(--muted)}
+.coupon summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
+.coupon ul{margin:4px 0 0;padding-left:18px}
+.coupon .foot{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:6px;font-size:.85rem;color:var(--muted)}
+.code{font-family:var(--mono);font-size:.8rem;background:var(--bg);border:1px dashed #4a372d;border-radius:8px;padding:4px 10px;cursor:pointer;margin-left:auto;min-height:32px}
+.toolbar{display:flex;align-items:center;gap:var(--s2);margin-bottom:var(--s3);flex-wrap:wrap}
+.toolbar .muted{color:var(--muted);font-size:.875rem;margin-right:auto}
+.skeleton{background:linear-gradient(90deg,var(--surface) 0,var(--surface-2) 50%,var(--surface) 100%);background-size:200% 100%;animation:sh 1.2s infinite;border-radius:var(--radius);height:120px}
+@keyframes sh{to{background-position:-200% 0}}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);opacity:0;background:var(--fg);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;transition:all .2s;max-width:calc(100% - 32px);z-index:9}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.err{background:var(--danger);color:#1a0505}
+.logs{margin-top:var(--s5);font-size:.85rem;color:var(--muted)}
+.logs summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+.logs li{font-family:var(--mono);font-size:.75rem;padding:2px 0}
+.logs .error{color:var(--danger)} .logs .warn{color:#FDBA74}
+.demo{background:#172554;border:1px solid #1e3a8a;color:#BFDBFE;border-radius:12px;padding:10px 14px;font-size:.9rem;margin-bottom:var(--s3)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:520px){.price{font-size:1.25rem}.status .label{display:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-radar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
+  <symbol id="i-ticket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+</svg>
+
+<div class="wrap">
+  <header>
+    <div class="logo"><svg width="28" height="28" aria-hidden="true"><use href="#i-radar"/></svg>iFood Radar</div>
+    <div class="status" id="status" aria-live="polite"><span class="dot" id="dot"></span><span id="statusText">Carregando…</span></div>
+    <button class="btn icon ghost" id="testBtn" aria-label="Enviar notificação de teste" title="Testar Central"><svg width="20" height="20" aria-hidden="true"><use href="#i-bell"/></svg></button>
+    <button class="btn" id="checkBtn"><svg width="18" height="18" aria-hidden="true"><use href="#i-refresh"/></svg>Checar agora</button>
+  </header>
+
+  <div class="demo" id="demoBanner" hidden>Modo demonstração: preços e cupons são falsos. Para dados reais, preencha o token no <code>.env</code> e tire <code>DEMO_MODE=1</code>.</div>
+
+  <nav class="tabs" role="tablist" aria-label="Seções">
+    <button class="tab" role="tab" id="tab-w" aria-controls="panel-w" aria-selected="true"><svg width="18" height="18" aria-hidden="true"><use href="#i-tag"/></svg>Monitorados <span class="count" id="wCount">0</span></button>
+    <button class="tab" role="tab" id="tab-c" aria-controls="panel-c" aria-selected="false"><svg width="18" height="18" aria-hidden="true"><use href="#i-ticket"/></svg>Cupons <span class="count" id="cCount">–</span></button>
+  </nav>
+
+  <section id="panel-w" role="tabpanel" aria-labelledby="tab-w">
+    <div class="card">
+      <h2>Adicionar item</h2>
+      <form id="storeForm" class="row" novalidate>
+        <div class="grow">
+          <label for="storeUrl">Link da loja no iFood</label>
+          <input type="url" id="storeUrl" placeholder="https://www.ifood.com.br/delivery/…" required autocomplete="off" aria-describedby="storeHint storeErr">
+          <p class="hint" id="storeHint">Aparecem os itens que você já pediu nessa loja (limite da API do iFood).</p>
+          <p class="field-err" id="storeErr" role="alert" hidden></p>
+        </div>
+        <button class="btn primary" id="storeBtn" type="submit" style="margin-bottom:28px"><svg width="18" height="18" aria-hidden="true"><use href="#i-search"/></svg>Buscar itens</button>
+      </form>
+      <form id="pickForm" hidden>
+        <p class="hint" id="storeInfo"></p>
+        <fieldset style="border:0;padding:0;margin:0">
+          <legend class="sr">Escolha o item</legend>
+          <div class="items" id="items"></div>
+        </fieldset>
+        <div class="row" style="margin-top:16px">
+          <div class="grow">
+            <label for="target">Preço alvo (opcional)</label>
+            <input type="number" id="target" inputmode="decimal" step="0.01" min="0" placeholder="Ex.: 25,00" aria-describedby="targetHint">
+            <p class="hint" id="targetHint">Você recebe alerta prioritário quando o preço ficar igual ou abaixo disso. Promoções e quedas também geram alerta.</p>
+          </div>
+          <button class="btn primary" id="addBtn" type="submit" style="margin-bottom:52px">Monitorar</button>
+        </div>
+      </form>
+    </div>
+    <div class="list" id="watchList"></div>
+  </section>
+
+  <section id="panel-c" role="tabpanel" aria-labelledby="tab-c" hidden>
+    <div class="toolbar">
+      <span class="muted" id="cUpdated"></span>
+      <button class="btn" id="cRefresh"><svg width="18" height="18" aria-hidden="true"><use href="#i-refresh"/></svg>Atualizar</button>
+    </div>
+    <div class="chips" id="chips" role="group" aria-label="Filtrar por categoria"></div>
+    <div class="coupons" id="couponList"></div>
+  </section>
+
+  <details class="logs"><summary>Registro de atividade</summary><ul id="logs" style="list-style:none;padding:0"></ul></details>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const brl = v => v == null ? '—' : v.toLocaleString('pt-BR', {style:'currency', currency:'BRL'});
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ago = ts => { if (!ts) return 'nunca'; const m = Math.round((Date.now()/1000 - ts)/60); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : `há ${Math.round(m/60)} h`; };
+let toastT;
+function toast(msg, err) { const t = $('#toast'); t.textContent = msg; t.className = 'toast show' + (err ? ' err' : ''); clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', 3200); }
+async function api(path, opts = {}) {
+  const r = await fetch(path, {headers: {'content-type': 'application/json'}, ...opts});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || `Erro ${r.status}`);
+  return data;
+}
+function busy(btn, on) { btn.disabled = on; btn.setAttribute('aria-busy', on); }
+
+// ---- abas ----
+const tabs = [['#tab-w', '#panel-w'], ['#tab-c', '#panel-c']];
+tabs.forEach(([t, p], i) => $(t).addEventListener('click', () => select(i)));
+function select(i) {
+  tabs.forEach(([t, p], j) => { $(t).setAttribute('aria-selected', i === j); $(p).hidden = i !== j; });
+  history.replaceState(null, '', i ? '#cupons' : '#');
+  if (i === 1 && !couponsLoaded) loadCoupons();
+}
+$('[role=tablist]').addEventListener('keydown', e => {
+  if (!['ArrowLeft','ArrowRight'].includes(e.key)) return;
+  const i = $('#tab-w').getAttribute('aria-selected') === 'true' ? 1 : 0; select(i); $(tabs[i][0]).focus();
+});
+
+// ---- status ----
+async function loadStatus() {
+  try {
+    const s = await api('/api/status');
+    $('#demoBanner').hidden = !s.demo;
+    $('#dot').className = 'dot' + (s.running ? ' busy' : s.last_error ? ' err' : '');
+    $('#statusText').innerHTML = s.running ? 'Checando…' : s.last_error
+      ? `<span>Erro: ${esc(s.last_error).slice(0, 80)}</span>`
+      : `<span class="label">Última checagem</span> ${ago(s.last_run)} · a cada ${s.interval_min} min`;
+    $('#testBtn').hidden = !s.central;
+    $('#logs').innerHTML = s.logs.map(l => `<li class="${l.level}">${new Date(l.ts*1000).toLocaleString('pt-BR')} · ${esc(l.msg)}</li>`).join('') || '<li>Nada por enquanto.</li>';
+  } catch (e) { $('#statusText').textContent = 'Servidor fora do ar'; $('#dot').className = 'dot err'; }
+}
+
+// ---- buscar loja ----
+let store = null;
+$('#storeForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const url = $('#storeUrl').value.trim(), errEl = $('#storeErr');
+  errEl.hidden = true;
+  if (!/[0-9a-f]{8}-[0-9a-f]{4}-/i.test(url)) { errEl.textContent = 'Cole o link completo da loja (ele termina com um código tipo 87082110-1c18-…).'; errEl.hidden = false; $('#storeUrl').focus(); return; }
+  const btn = $('#storeBtn'); busy(btn, true); btn.lastChild.textContent = 'Buscando…';
+  try {
+    store = await api('/api/store?url=' + encodeURIComponent(url)); store.url = url;
+    const open = store.open === false ? ' · fechada agora' : store.open ? ' · aberta' : '';
+    $('#storeInfo').textContent = `${store.merchant_name}${open} · ${store.items.length} item(ns) que você já pediu`;
+    $('#items').innerHTML = store.items.length ? store.items.map((it, i) => `
+      <label class="pick"><input type="radio" name="item" value="${i}" ${i ? '' : 'checked'}>
+        <span class="name">${esc(it.name)}</span>
+        ${it.original_price ? `<span class="badge deal">-${Math.round((1 - it.price/it.original_price)*100)}%</span>` : ''}
+        <span style="font-family:var(--mono)">${brl(it.price)}</span></label>`).join('')
+      : `<p class="empty" style="padding:16px">Você ainda não pediu nada nessa loja, então a API não mostra preços dela. Faça um pedido lá uma vez e tente de novo.</p>`;
+    $('#pickForm').hidden = false; $('#addBtn').hidden = !store.items.length;
+  } catch (err) { errEl.textContent = err.message; errEl.hidden = false; }
+  finally { busy(btn, false); btn.lastChild.textContent = 'Buscar itens'; }
+});
+
+$('#pickForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const sel = document.querySelector('input[name=item]:checked'); if (!sel) return toast('Escolha um item', true);
+  const it = store.items[+sel.value], t = parseFloat(String($('#target').value).replace(',', '.'));
+  const btn = $('#addBtn'); busy(btn, true);
+  try {
+    await api('/api/watches', {method: 'POST', body: JSON.stringify({merchant_id: store.merchant_id, merchant_name: store.merchant_name,
+      merchant_url: store.url, item_id: String(it.id), item_name: it.name, price: it.price, target_price: isNaN(t) ? null : t})});
+    toast(`Monitorando ${it.name}`); $('#pickForm').hidden = true; $('#storeUrl').value = ''; $('#target').value = '';
+    loadWatches();
+  } catch (err) { toast(err.message, true); } finally { busy(btn, false); }
+});
+
+// ---- monitorados ----
+function spark(hist) {
+  const p = hist.map(h => h.price).filter(v => v != null);
+  if (p.length < 2) return '<span class="spark" style="display:flex;align-items:center">Histórico aparece após 2 checagens</span>';
+  const min = Math.min(...p), max = Math.max(...p), w = 200, h = 36, r = max - min || 1;
+  const pts = p.map((v, i) => `${(i/(p.length-1)*w).toFixed(1)},${(h - 4 - (v-min)/r*(h-8)).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Histórico: mínimo ${brl(min)}, máximo ${brl(max)}">
+    <polyline points="${pts}" fill="none" stroke="var(--primary)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+}
+async function loadWatches() {
+  const list = $('#watchList');
+  if (!list.children.length) list.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+  try {
+    const ws = await api('/api/watches');
+    $('#wCount').textContent = ws.length;
+    list.innerHTML = ws.length ? ws.map(w => {
+      const off = w.last_original ? Math.round((1 - w.last_price / w.last_original) * 100) : 0;
+      const hitTarget = w.target_price && w.last_price != null && w.last_price <= w.target_price;
+      return `<article class="card watch" aria-label="${esc(w.item_name)}">
+        <div><div class="title">${esc(w.item_name)}</div><div class="store">${esc(w.merchant_name || '')}</div>
+          <div class="badges">
+            ${off ? `<span class="badge deal">Promoção -${off}%</span>` : ''}
+            ${hitTarget ? `<span class="badge hot">No seu alvo</span>` : ''}
+            ${!w.available ? `<span class="badge off">Indisponível</span>` : ''}
+            ${w.target_price ? `<span class="badge">Alvo ${brl(w.target_price)}</span>` : ''}
+            ${w.min_price != null ? `<span class="badge">Mínimo ${brl(w.min_price)}</span>` : ''}
+          </div></div>
+        <div><div class="price">${brl(w.last_price)}</div>${w.last_original ? `<div class="was">${brl(w.last_original)}</div>` : ''}</div>
+        <div class="meta">${spark(w.history)}<span>Checado ${ago(w.last_checked)}</span>
+          <span class="actions">
+            <button class="btn icon ghost" data-target="${w.id}" data-cur="${w.target_price ?? ''}" aria-label="Definir preço alvo de ${esc(w.item_name)}"><svg width="18" height="18" aria-hidden="true"><use href="#i-target"/></svg></button>
+            <button class="btn icon ghost" data-del="${w.id}" data-name="${esc(w.item_name)}" aria-label="Parar de monitorar ${esc(w.item_name)}"><svg width="18" height="18" aria-hidden="true"><use href="#i-trash"/></svg></button>
+          </span></div></article>`;
+    }).join('') : `<div class="empty card"><svg width="40" height="40" aria-hidden="true"><use href="#i-radar"/></svg><p><strong>Nenhum item monitorado ainda.</strong><br>Cole o link de uma loja acima para começar.</p></div>`;
+  } catch (e) { list.innerHTML = `<div class="empty card">Não consegui carregar: ${esc(e.message)}</div>`; }
+}
+$('#watchList').addEventListener('click', async e => {
+  const del = e.target.closest('[data-del]'), tg = e.target.closest('[data-target]');
+  if (del && confirm(`Parar de monitorar "${del.dataset.name}"? O histórico de preço será apagado.`)) {
+    await api('/api/watches/' + del.dataset.del, {method: 'DELETE'}); toast('Removido'); loadWatches();
+  }
+  if (tg) {
+    const v = prompt('Preço alvo em R$ (deixe vazio para remover):', tg.dataset.cur);
+    if (v === null) return;
+    const n = parseFloat(v.replace(',', '.'));
+    await api('/api/watches/' + tg.dataset.target, {method: 'PATCH', body: JSON.stringify({target_price: isNaN(n) ? null : n})});
+    toast(isNaN(n) ? 'Alvo removido' : `Alvo: ${brl(n)}`); loadWatches();
+  }
+});
+
+// ---- cupons ----
+let coupons = [], couponsLoaded = false, cat = 'Todos';
+async function loadCoupons(refresh) {
+  couponsLoaded = true;
+  const list = $('#couponList'), btn = $('#cRefresh');
+  if (!coupons.length) list.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
+  busy(btn, true);
+  try {
+    const r = await api('/api/coupons' + (refresh ? '?refresh=1' : ''));
+    coupons = r.coupons.sort((a, b) => (a.expires_at ? 0 : 1) - (b.expires_at ? 0 : 1) || b.worth - a.worth);
+    $('#cUpdated').textContent = `Atualizado ${ago(r.ts)}`;
+    $('#cCount').textContent = coupons.length;
+    renderCoupons();
+  } catch (e) { list.innerHTML = `<div class="empty card" style="grid-column:1/-1">Não consegui buscar cupons: ${esc(e.message)}</div>`; }
+  finally { busy(btn, false); }
+}
+function renderCoupons() {
+  const cats = ['Todos', ...new Set(coupons.map(c => c.category))];
+  $('#chips').innerHTML = cats.map(c => `<button class="chip" aria-pressed="${c === cat}" data-cat="${esc(c)}">${esc(c)} ${c === 'Todos' ? coupons.length : coupons.filter(x => x.category === c).length}</button>`).join('');
+  const shown = coupons.filter(c => cat === 'Todos' || c.category === cat);
+  $('#couponList').innerHTML = shown.length ? shown.map(c => {
+    const exp = c.expires_at ? new Date(c.expires_at) : null;
+    const soon = exp && exp - Date.now() < 3 * 864e5;
+    return `<article class="card coupon ${c.club ? 'club' : ''}">
+      <div class="value">${esc(c.label)}</div><div class="desc">${esc(c.description)}</div>
+      <div class="badges"><span class="badge">${esc(c.category)}</span>${c.club ? '<span class="badge">Clube</span>' : ''}${soon ? '<span class="badge hot">Vence logo</span>' : ''}</div>
+      ${c.terms.length ? `<details><summary>Regras</summary><ul>${c.terms.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>` : ''}
+      <div class="foot"><span>${exp ? 'Vence ' + exp.toLocaleDateString('pt-BR', {day:'2-digit', month:'short'}) : 'Sem prazo fixo'}</span>
+        ${c.code ? `<button class="code" data-code="${esc(c.code)}" aria-label="Copiar código ${esc(c.code)}">${esc(c.code)}</button>` : ''}</div></article>`;
+  }).join('') : '<div class="empty card" style="grid-column:1/-1">Nenhum cupom nessa categoria.</div>';
+}
+$('#chips').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (b) { cat = b.dataset.cat; renderCoupons(); } });
+$('#couponList').addEventListener('click', e => { const b = e.target.closest('[data-code]'); if (b) navigator.clipboard.writeText(b.dataset.code).then(() => toast('Código copiado')); });
+$('#cRefresh').addEventListener('click', () => loadCoupons(true));
+
+// ---- ações do topo ----
+$('#checkBtn').addEventListener('click', async e => {
+  const btn = e.currentTarget; busy(btn, true); $('#dot').className = 'dot busy'; $('#statusText').textContent = 'Checando…';
+  try { const s = await api('/api/check', {method: 'POST'}); toast(s.last_error ? 'Checagem com erro: ' + s.last_error : 'Checagem concluída', !!s.last_error); }
+  catch (err) { toast(err.message, true); }
+  finally { busy(btn, false); loadStatus(); loadWatches(); if (couponsLoaded) loadCoupons(); }
+});
+$('#testBtn').addEventListener('click', async () => { try { await api('/api/test-notification', {method: 'POST'}); toast('Notificação enviada'); } catch (e) { toast(e.message, true); } });
+
+if (location.hash === '#cupons') select(1);
+loadStatus(); loadWatches();
+setInterval(() => { loadStatus(); if (!document.hidden) loadWatches(); }, 60000);
+</script>
+</body>
+</html>
