@@ -5,9 +5,9 @@
      1. Utilitários (formatação, chamadas à API, avisos)
      2. Abas (Monitorados / Cupons)
      3. Status no topo
-     4. Adicionar item (buscar loja -> escolher item -> monitorar)
+     4. Adicionar item (link de prato -> monitorar direto | link de loja -> escolher item -> monitorar)
      5. Lista de itens monitorados (+ gráfico, alvo, remover)
-     6. Cupons
+     6. Promoções (itens com desconto nas lojas capturadas)
      7. Botões do topo e inicialização
    ========================================================================== */
 
@@ -65,7 +65,7 @@ function busy(botao, ligado) {
 
 const ABAS = [
   { aba: '#tab-w', painel: '#panel-w' },  // 0 = Monitorados
-  { aba: '#tab-c', painel: '#panel-c' },  // 1 = Cupons
+  { aba: '#tab-c', painel: '#panel-c' },  // 1 = Promoções
 ];
 
 function selectTab(indice) {
@@ -73,8 +73,8 @@ function selectTab(indice) {
     $(aba).setAttribute('aria-selected', i === indice);
     $(painel).hidden = i !== indice;
   });
-  history.replaceState(null, '', indice ? '#cupons' : '#');  // permite abrir direto em /#cupons
-  if (indice === 1 && !cuponsCarregados) loadCoupons();       // cupons só carregam na 1ª vez que abre a aba
+  history.replaceState(null, '', indice ? '#promocoes' : '#');  // permite abrir direto em /#promocoes
+  if (indice === 1) loadPromos();  // recarrega as promoções sempre que abre a aba
 }
 
 ABAS.forEach(({ aba }, i) => $(aba).addEventListener('click', () => selectTab(i)));
@@ -94,17 +94,23 @@ async function loadStatus() {
   try {
     const s = await api('/api/status');
 
-    $('#demoBanner').hidden = !s.demo;
     $('#testBtn').hidden = !s.central;  // sino só aparece se a Central estiver configurada
 
-    // Bolinha: verde (ok), vermelha (erro), laranja piscando (checando)
+    // Faixa de aviso enquanto nenhum HTML do agendador foi lido
+    $('#emptyBanner').hidden = !!s.last_html;
+    $('#htmlDir').textContent = s.html_dir;
+
+    // Bolinha: verde (ok), vermelha (erro), laranja piscando (lendo)
     $('#dot').className = 'dot' + (s.running ? ' busy' : s.last_error ? ' err' : '');
     if (s.running) {
-      $('#statusText').textContent = 'Checando…';
+      $('#statusText').textContent = 'Lendo capturas…';
     } else if (s.last_error) {
       $('#statusText').textContent = 'Erro: ' + s.last_error.slice(0, 80);
+    } else if (s.last_html) {
+      $('#statusText').innerHTML = `<span class="label">Última captura</span> ${ago(s.last_html.ts)}`;
+      $('#statusText').title = s.last_html.result;  // passar o mouse mostra o resumo
     } else {
-      $('#statusText').innerHTML = `<span class="label">Última checagem</span> ${ago(s.last_run)} · a cada ${s.interval_min} min`;
+      $('#statusText').textContent = 'Aguardando a 1ª captura';
     }
 
     // Registro de atividade (rodapé)
@@ -138,31 +144,42 @@ $('#storeForm').addEventListener('submit', async (e) => {
   }
 
   const botao = $('#storeBtn');
+  const pratoId = (link.match(/[?&]prato=([0-9a-f-]{36})/i) || [])[1];
+  $('#linkForm').hidden = true;
   busy(botao, true);
   botao.lastChild.textContent = 'Buscando…';
   try {
     lojaAtual = await api('/api/store?url=' + encodeURIComponent(link));
     lojaAtual.url = link;
-    renderStoreItems();
+    renderStoreItems(pratoId);
   } catch (err) {
-    erro.textContent = err.message;
-    erro.hidden = false;
+    // Sem API e sem captura da loja: se o link é de um prato, dá para monitorar direto
+    if (pratoId) {
+      $('#pickForm').hidden = true;
+      $('#linkInfo').textContent = 'Essa loja ainda não foi capturada. Ao monitorar, o Radar abre o prato no iFood e pega o nome e o preço (leva uns 30 s).';
+      $('#linkForm').hidden = false;
+    } else {
+      erro.textContent = err.message;
+      erro.hidden = false;
+    }
   } finally {
     busy(botao, false);
     botao.lastChild.textContent = 'Buscar itens';
   }
 });
 
-// Mostra os itens da loja como opções para escolher
-function renderStoreItems() {
-  const { merchant_name, open, items } = lojaAtual;
-  const situacao = open === false ? ' · fechada agora' : open ? ' · aberta' : '';
-  $('#storeInfo').textContent = `${merchant_name}${situacao} · ${items.length} item(ns) que você já pediu`;
+// Mostra os itens da loja como opções para escolher (já marca o prato do link, se houver)
+function renderStoreItems(pratoId) {
+  const { merchant_name, open, items, captured_at } = lojaAtual;
+  const situacao = open === false ? ' · fechada na captura' : '';
+  const origem = `${items.length} item(ns) da captura de ${ago(captured_at)}`;
+  $('#storeInfo').textContent = `${merchant_name}${situacao} · ${origem}`;
 
+  const marcado = Math.max(0, items.findIndex((it) => String(it.id) === pratoId));
   $('#items').innerHTML = items.length
     ? items.map((it, i) => `
         <label class="pick">
-          <input type="radio" name="item" value="${i}" ${i === 0 ? 'checked' : ''}>
+          <input type="radio" name="item" value="${i}" ${i === marcado ? 'checked' : ''}>
           <span class="name">${esc(it.name)}</span>
           ${it.original_price ? `<span class="badge deal">-${Math.round((1 - it.price / it.original_price) * 100)}%</span>` : ''}
           <span class="price-tag">${brl(it.price)}</span>
@@ -172,7 +189,35 @@ function renderStoreItems() {
 
   $('#pickForm').hidden = false;
   $('#addBtn').hidden = !items.length;
+  document.querySelector('input[name=item]:checked')?.scrollIntoView({ block: 'nearest' });
 }
+
+// Atalho: monitorar o prato do link direto (sem escolher na lista)
+$('#linkForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const alvo = parseMoney($('#linkTarget').value);
+  const botao = $('#linkBtn');
+  busy(botao, true);
+  botao.textContent = 'Buscando o produto…';
+  try {
+    const r = await api('/api/watches/from-link', {
+      method: 'POST',
+      body: JSON.stringify({ url: $('#storeUrl').value.trim(), target_price: isNaN(alvo) ? null : alvo }),
+    });
+    if (r.price != null) toast(`${r.item_name}: ${brl(r.price)}`);
+    else if (r.aviso) toast('Prato adicionado, mas não consegui ler o preço: ' + r.aviso, true);
+    else toast('Prato adicionado. O preço aparece na próxima captura.');
+    $('#linkForm').hidden = true;
+    $('#storeUrl').value = '';
+    $('#linkTarget').value = '';
+    loadWatches();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    busy(botao, false);
+    botao.textContent = 'Monitorar este prato';
+  }
+});
 
 // Passo 2: escolher o item, definir alvo (opcional) e salvar
 $('#pickForm').addEventListener('submit', async (e) => {
@@ -217,7 +262,7 @@ $('#pickForm').addEventListener('submit', async (e) => {
 function sparkline(historico) {
   const precos = historico.map((h) => h.price).filter((v) => v != null);
   if (precos.length < 2) {
-    return '<span class="spark" style="display:flex;align-items:center">Histórico aparece após 2 checagens</span>';
+    return '<span class="spark" style="display:flex;align-items:center">Histórico aparece após 2 capturas</span>';
   }
   const min = Math.min(...precos), max = Math.max(...precos);
   const largura = 200, altura = 36, faixa = max - min || 1;
@@ -259,7 +304,8 @@ function watchCard(w) {
       </div>
       <div class="meta">
         ${sparkline(w.history)}
-        <span>Checado ${ago(w.last_checked)}</span>
+        <span>Capturado ${ago(w.last_checked)}</span>
+        ${w.next_capture ? `<span title="${esc(horarioTexto(w.hours))}">Próxima coleta ${quando(w.next_capture)}</span>` : ''}
         <span class="actions">
           <button class="btn icon ghost" data-target="${w.id}" data-cur="${w.target_price ?? ''}" aria-label="Definir preço alvo de ${nome}">
             <svg width="18" height="18" aria-hidden="true"><use href="#i-target"/></svg>
@@ -270,6 +316,20 @@ function watchCard(w) {
         </span>
       </div>
     </article>`;
+}
+
+// "qui., 17:40"
+function quando(ts) {
+  return new Date(ts * 1000).toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+// Horário da loja para o tooltip
+function horarioTexto(h) {
+  if (!h || !Object.keys(h).length) return 'Horário da loja ainda não lido: usando o padrão (qua a dom, 17:40 às 23:40)';
+  const nomes = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+  const dias = Object.keys(h).map(Number).sort((a, b) => a - b);
+  const [abre, fecha] = h[dias[0]];
+  return `Loja abre ${abre}–${fecha} (${dias.map((d) => nomes[d]).join(', ')}). Coleta: abertura + 10 min, depois de hora em hora.`;
 }
 
 async function loadWatches() {
@@ -315,100 +375,106 @@ $('#watchList').addEventListener('click', async (e) => {
 });
 
 
-/* ---------- 6. Cupons ---------- */
+/* ---------- 6. Promoções ---------- */
 
-let cupons = [];
-let cuponsCarregados = false;
-let categoriaAtual = 'Todos';
+let promos = [];
+let promosCarregadas = false;  // a aba já foi aberta?
+let lojaFiltro = 'Todas';
 
-async function loadCoupons(forcar = false) {
-  cuponsCarregados = true;
+async function loadPromos() {
+  promosCarregadas = true;
   const lista = $('#couponList'), botao = $('#cRefresh');
-  if (!cupons.length) lista.innerHTML = '<div class="skeleton"></div>'.repeat(3);
+  if (!promos.length) lista.innerHTML = '<div class="skeleton"></div>'.repeat(3);
   busy(botao, true);
   try {
-    const r = await api('/api/coupons' + (forcar ? '?refresh=1' : ''));
-    // Ordem: primeiro os que têm vencimento, depois os de maior valor
-    cupons = r.coupons.sort((a, b) =>
-      (a.expires_at ? 0 : 1) - (b.expires_at ? 0 : 1) || b.worth - a.worth);
-    $('#cUpdated').textContent = `Atualizado ${ago(r.ts)}`;
-    $('#cCount').textContent = cupons.length;
-    renderCoupons();
+    promos = await api('/api/promos');  // já vem ordenado do maior desconto para o menor
+    $('#cCount').textContent = promos.length;
+    const maisRecente = Math.max(0, ...promos.map((p) => p.captured_at));
+    $('#cUpdated').textContent = promos.length ? `Captura mais recente ${ago(maisRecente)}` : '';
+    renderPromos();
   } catch (e) {
-    lista.innerHTML = `<div class="empty card" style="grid-column:1/-1">Não consegui buscar cupons: ${esc(e.message)}</div>`;
+    lista.innerHTML = `<div class="empty card" style="grid-column:1/-1">Não consegui carregar: ${esc(e.message)}</div>`;
   } finally {
     busy(botao, false);
   }
 }
 
-// HTML de um cartão de cupom
-function couponCard(c) {
-  const vence = c.expires_at ? new Date(c.expires_at) : null;
-  const venceLogo = vence && vence - Date.now() < 3 * 864e5;  // menos de 3 dias
+// HTML de um cartão de promoção
+function promoCard(p, i) {
   return `
-    <article class="card coupon ${c.club ? 'club' : ''}">
-      <div class="value">${esc(c.label)}</div>
-      <div class="desc">${esc(c.description)}</div>
-      <div class="badges">
-        <span class="badge">${esc(c.category)}</span>
-        ${c.club ? '<span class="badge">Clube</span>' : ''}
-        ${venceLogo ? '<span class="badge hot">Vence logo</span>' : ''}
-      </div>
-      ${c.terms.length ? `<details><summary>Regras</summary><ul>${c.terms.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></details>` : ''}
+    <article class="card coupon">
+      <div class="value">-${p.discount_pct}%</div>
+      <div class="desc">${esc(p.name)}</div>
+      <div class="badges"><span class="badge">${esc(p.merchant_name || 'Loja')}</span></div>
       <div class="foot">
-        <span>${vence ? 'Vence ' + vence.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }) : 'Sem prazo fixo'}</span>
-        ${c.code ? `<button class="code" data-code="${esc(c.code)}" aria-label="Copiar código ${esc(c.code)}">${esc(c.code)}</button>` : ''}
+        <span><strong style="color:var(--fg)">${brl(p.price)}</strong> <s>${brl(p.original_price)}</s></span>
+        ${p.url ? `<a class="code" href="${esc(p.url)}" target="_blank" rel="noopener">Abrir</a>` : ''}
+        ${p.watched
+          ? '<span class="badge deal">Monitorando</span>'
+          : `<button class="code" data-watch="${i}" aria-label="Monitorar ${esc(p.name)}">Monitorar</button>`}
       </div>
     </article>`;
 }
 
-function renderCoupons() {
-  // Filtros: "Todos" + cada categoria que apareceu
-  const categorias = ['Todos', ...new Set(cupons.map((c) => c.category))];
-  $('#chips').innerHTML = categorias.map((cat) => {
-    const qtd = cat === 'Todos' ? cupons.length : cupons.filter((c) => c.category === cat).length;
-    return `<button class="chip" aria-pressed="${cat === categoriaAtual}" data-cat="${esc(cat)}">${esc(cat)} ${qtd}</button>`;
+function renderPromos() {
+  // Filtros: "Todas" + cada loja que tem promoção
+  const lojas = ['Todas', ...new Set(promos.map((p) => p.merchant_name || 'Loja'))];
+  $('#chips').innerHTML = lojas.map((l) => {
+    const qtd = l === 'Todas' ? promos.length : promos.filter((p) => (p.merchant_name || 'Loja') === l).length;
+    return `<button class="chip" aria-pressed="${l === lojaFiltro}" data-cat="${esc(l)}">${esc(l)} ${qtd}</button>`;
   }).join('');
 
-  const visiveis = cupons.filter((c) => categoriaAtual === 'Todos' || c.category === categoriaAtual);
+  const visiveis = promos.map((p, i) => [p, i]).filter(([p]) => lojaFiltro === 'Todas' || (p.merchant_name || 'Loja') === lojaFiltro);
   $('#couponList').innerHTML = visiveis.length
-    ? visiveis.map(couponCard).join('')
-    : '<div class="empty card" style="grid-column:1/-1">Nenhum cupom nessa categoria.</div>';
+    ? visiveis.map(([p, i]) => promoCard(p, i)).join('')
+    : '<div class="empty card" style="grid-column:1/-1">Nenhuma promoção nas capturas ainda.</div>';
 }
 
 $('#chips').addEventListener('click', (e) => {
   const chip = e.target.closest('[data-cat]');
-  if (chip) { categoriaAtual = chip.dataset.cat; renderCoupons(); }
+  if (chip) { lojaFiltro = chip.dataset.cat; renderPromos(); }
 });
 
-// Clicar no código copia
-$('#couponList').addEventListener('click', (e) => {
-  const botao = e.target.closest('[data-code]');
-  if (botao) navigator.clipboard.writeText(botao.dataset.code).then(() => toast('Código copiado'));
+// Botão "Monitorar" no cartão de promoção
+$('#couponList').addEventListener('click', async (e) => {
+  const botao = e.target.closest('[data-watch]');
+  if (!botao) return;
+  const p = promos[+botao.dataset.watch];
+  busy(botao, true);
+  try {
+    await api('/api/watches/from-link', { method: 'POST', body: JSON.stringify({ url: p.url }) });
+    toast(`Monitorando ${p.name}`);
+    p.watched = true;
+    renderPromos();
+    loadWatches();
+  } catch (err) {
+    toast(err.message, true);
+    busy(botao, false);
+  }
 });
 
-$('#cRefresh').addEventListener('click', () => loadCoupons(true));
+$('#cRefresh').addEventListener('click', () => loadPromos());
 
 
 /* ---------- 7. Botões do topo e inicialização ---------- */
 
-// "Checar agora": roda uma checagem completa no servidor
+// "Ler capturas": lê agora os HTMLs novos da pasta (sem esperar o próximo ciclo)
 $('#checkBtn').addEventListener('click', async (e) => {
   const botao = e.currentTarget;
   busy(botao, true);
   $('#dot').className = 'dot busy';
-  $('#statusText').textContent = 'Checando…';
+  $('#statusText').textContent = 'Lendo capturas…';
   try {
     const s = await api('/api/check', { method: 'POST' });
-    if (s.last_error) toast('Checagem com erro: ' + s.last_error, true);
-    else toast('Checagem concluída');
+    if (s.last_error) toast('Erro: ' + s.last_error, true);
+    else toast('Capturas lidas');
   } catch (err) {
     toast(err.message, true);
   } finally {
     busy(botao, false);
     loadStatus();
     loadWatches();
-    if (cuponsCarregados) loadCoupons();
+    if (promosCarregadas) loadPromos();
   }
 });
 
@@ -423,9 +489,10 @@ $('#testBtn').addEventListener('click', async () => {
 });
 
 // Ao abrir a página
-if (location.hash === '#cupons') selectTab(1);
+if (location.hash === '#promocoes') selectTab(1);
 loadStatus();
 loadWatches();
+api('/api/promos').then((p) => ($('#cCount').textContent = p.length)).catch(() => {});  // número na aba
 
 // Atualiza sozinho a cada 1 min (a lista só se a aba do navegador estiver visível)
 setInterval(() => {

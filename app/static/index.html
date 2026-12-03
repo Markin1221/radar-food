@@ -28,21 +28,21 @@
 </svg>
 
 <div class="wrap">
-  <!-- ===== Topo: logo, status da última checagem, sino (teste da Central) e "Checar agora" ===== -->
+  <!-- ===== Topo: logo, status da última captura, sino (teste da Central) e "Ler capturas" ===== -->
   <header>
     <div class="logo"><svg width="28" height="28" aria-hidden="true"><use href="#i-radar"/></svg>iFood Radar</div>
     <div class="status" id="status" aria-live="polite"><span class="dot" id="dot"></span><span id="statusText">Carregando…</span></div>
     <button class="btn icon ghost" id="testBtn" aria-label="Enviar notificação de teste" title="Testar Central"><svg width="20" height="20" aria-hidden="true"><use href="#i-bell"/></svg></button>
-    <button class="btn" id="checkBtn"><svg width="18" height="18" aria-hidden="true"><use href="#i-refresh"/></svg>Checar agora</button>
+    <button class="btn" id="checkBtn"><svg width="18" height="18" aria-hidden="true"><use href="#i-refresh"/></svg>Ler capturas</button>
   </header>
 
-  <!-- Faixa que só aparece com DEMO_MODE=1 -->
-  <div class="demo" id="demoBanner" hidden>Modo demonstração: preços e cupons são falsos. Para dados reais, preencha o token no <code>.env</code> e tire <code>DEMO_MODE=1</code>.</div>
+  <!-- Aviso que aparece enquanto nenhum HTML foi lido da pasta do agendador -->
+  <div class="notice" id="emptyBanner" hidden>Nenhuma captura lida ainda. Cole o link de um prato abaixo: o Radar abre o prato no iFood e salva a página em <code id="htmlDir">tools/htmls</code>.</div>
 
   <!-- ===== Abas ===== -->
   <nav class="tabs" role="tablist" aria-label="Seções">
     <button class="tab" role="tab" id="tab-w" aria-controls="panel-w" aria-selected="true"><svg width="18" height="18" aria-hidden="true"><use href="#i-tag"/></svg>Monitorados <span class="count" id="wCount">0</span></button>
-    <button class="tab" role="tab" id="tab-c" aria-controls="panel-c" aria-selected="false"><svg width="18" height="18" aria-hidden="true"><use href="#i-ticket"/></svg>Cupons <span class="count" id="cCount">–</span></button>
+    <button class="tab" role="tab" id="tab-c" aria-controls="panel-c" aria-selected="false"><svg width="18" height="18" aria-hidden="true"><use href="#i-ticket"/></svg>Promoções <span class="count" id="cCount">–</span></button>
   </nav>
 
   <!-- ===== Aba 1: Monitorados ===== -->
@@ -52,13 +52,23 @@
       <!-- Passo 1: colar o link da loja -->
       <form id="storeForm" class="row" novalidate>
         <div class="grow">
-          <label for="storeUrl">Link da loja no iFood</label>
+          <label for="storeUrl">Link da loja ou do prato no iFood</label>
           <input type="url" id="storeUrl" placeholder="https://www.ifood.com.br/delivery/…" required autocomplete="off" aria-describedby="storeHint storeErr">
-          <p class="hint" id="storeHint">Aparecem os itens que você já pediu nessa loja (limite da API do iFood).</p>
+          <p class="hint" id="storeHint">Com link de prato (tem <code>?prato=</code>) o Radar busca o produto e monitora direto. Com link de loja já capturada, aparece o cardápio para escolher.</p>
           <p class="field-err" id="storeErr" role="alert" hidden></p>
         </div>
         <button class="btn primary" id="storeBtn" type="submit"><svg width="18" height="18" aria-hidden="true"><use href="#i-search"/></svg>Buscar itens</button>
       </form>
+      <!-- Atalho: monitorar o prato do link direto (aparece quando o link tem ?prato=) -->
+      <form id="linkForm" class="row" hidden>
+        <div class="grow">
+          <p class="hint" id="linkInfo" style="margin-top:0"></p>
+          <label for="linkTarget">Preço alvo (opcional)</label>
+          <input type="number" id="linkTarget" inputmode="decimal" step="0.01" min="0" placeholder="Ex.: 25,00">
+        </div>
+        <button class="btn primary" id="linkBtn" type="submit">Monitorar este prato</button>
+      </form>
+
       <!-- Passo 2: escolher o item e o preço alvo (aparece depois da busca) -->
       <form id="pickForm" hidden>
         <p class="hint" id="storeInfo"></p>
@@ -80,13 +90,13 @@
     <div class="list" id="watchList"></div>
   </section>
 
-  <!-- ===== Aba 2: Cupons ===== -->
+  <!-- ===== Aba 2: Promoções (itens com desconto nas lojas capturadas) ===== -->
   <section id="panel-c" role="tabpanel" aria-labelledby="tab-c" hidden>
     <div class="toolbar">
       <span class="muted" id="cUpdated"></span>
       <button class="btn" id="cRefresh"><svg width="18" height="18" aria-hidden="true"><use href="#i-refresh"/></svg>Atualizar</button>
     </div>
-    <div class="chips" id="chips" role="group" aria-label="Filtrar por categoria"></div>
+    <div class="chips" id="chips" role="group" aria-label="Filtrar por loja"></div>
     <div class="coupons" id="couponList"></div>
   </section>
 

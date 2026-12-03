@@ -43,6 +43,7 @@ html, body {
   line-height: 1.5;
 }
 button, input { font: inherit; color: inherit; }
+[hidden] { display: none !important; }  /* garante que "hidden" esconda mesmo com display:flex nas classes */
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 8px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } /* só leitor de tela */
 
@@ -62,7 +63,7 @@ header { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; ma
 .dot.busy { background: var(--primary); animation: pulse 1s infinite; }                      /* piscando = checando */
 @keyframes pulse { 50% { opacity: .35; } }
 
-.demo {  /* faixa azul do modo demonstração */
+.notice {  /* faixa azul de aviso (ex.: nenhuma captura ainda) */
   background: #172554; border: 1px solid #1e3a8a; color: #BFDBFE;
   border-radius: 12px; padding: 10px 14px; font-size: .9rem; margin-bottom: var(--s3);
 }
@@ -184,7 +185,9 @@ input:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px
   font-family: var(--mono); font-size: .8rem; background: var(--bg);
   border: 1px dashed #4a372d; border-radius: 8px; padding: 4px 10px; min-height: 32px;
   cursor: pointer; margin-left: auto;
+  color: inherit; text-decoration: none; display: inline-flex; align-items: center;
 }
+.code + .code { margin-left: 0; }  /* dois botões lado a lado no cartão de promoção */
 
 /* ---------- Estados: vazio, carregando, aviso ---------- */
 .empty { text-align: center; padding: var(--s5) var(--s3); color: var(--muted); }

@@ -6,6 +6,7 @@ A Central segue o formato da Bot API do Telegram:
   resposta: {"ok": true, "result": ...}  ou  {"ok": false, "description": "..."}
 
 Aqui só há o "transporte". O TEXTO dos alertas é montado em alerts.py.
+Sem CENTRAL_URL/CENTRAL_TOKEN no .env, nada é enviado (o resto funciona normal).
 """
 import httpx
 

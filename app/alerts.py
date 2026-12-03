@@ -64,16 +64,3 @@ def price_message(watch: dict, price, motivos: list[str]) -> dict:
         ],
         "payload": {"watch_id": watch["id"], "price": price},
     }
-
-
-# ---------------------------------------------------------------------------
-# Alerta de cupons novos
-# ---------------------------------------------------------------------------
-def coupons_message(novos: list[dict]) -> dict:
-    """Uma notificação só, listando até 10 cupons novos."""
-    linhas = [f"• *{md(c['label'])}* — {md(c['description'])}" for c in novos[:10]]
-    return {
-        "texto": f"🎟️ {len(novos)} cupom(ns) novo(s) no iFood\n" + "\n".join(linhas),
-        "prioridade": "normal",
-        "botoes": [[{"text": "Abrir iFood", "url": "https://www.ifood.com.br"}]],
-    }

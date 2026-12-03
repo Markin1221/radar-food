@@ -1,7 +1,7 @@
 """
 config.py — Todas as configurações do sistema num lugar só.
 
-Os valores vêm do arquivo .env (no seu PC) ou das "Environment Variables" (no Render).
+Os valores vêm do arquivo .env (na raiz do projeto).
 Se quiser mudar um padrão, mude aqui.
 """
 import os
@@ -18,15 +18,18 @@ def _get(nome: str, padrao: str = "") -> str:
 
 
 # ---------------------------------------------------------------------------
-# iFood — login (copiado dos cookies do site, ver README)
+# De onde vêm os preços
 # ---------------------------------------------------------------------------
-IFOOD_REFRESH_TOKEN = _get("IFOOD_REFRESH_TOKEN")  # cookie aRefreshToken (dura ~6 meses)
-IFOOD_DEVICE_ID = _get("IFOOD_DEVICE_ID")          # cookie aDeviceId
+# Pasta onde o seu agendador (tools/agendador.py) salva os HTMLs das páginas.
+# O Radar lê os arquivos novos dessa pasta e usa os preços deles.
+HTML_DIR = _get("HTML_DIR", "tools/htmls")
 
-# Coordenadas usadas para buscar cupons e info da loja.
-# Se ficarem vazias, o sistema usa o 1º endereço salvo na sua conta do iFood.
-LAT = float(_get("LAT")) if _get("LAT") else None
-LON = float(_get("LON")) if _get("LON") else None
+# De quantos em quantos segundos olhar a pasta (e os botões da Central).
+SCAN_INTERVAL_SEC = max(5, int(_get("SCAN_INTERVAL_SEC", "30")))
+
+# 1 = o Radar roda o agendador sozinho: abre cada prato monitorado na abertura da loja
+# + 10 min e depois de hora em hora, e também logo que você cola o link de um prato novo.
+AGENDADOR_ATIVO = _get("AGENDADOR_ATIVO", "1") == "1"
 
 # ---------------------------------------------------------------------------
 # Central de Notificações (para onde vão os alertas)
@@ -35,18 +38,7 @@ CENTRAL_URL = _get("CENTRAL_URL").rstrip("/")
 CENTRAL_TOKEN = _get("CENTRAL_TOKEN")
 
 # ---------------------------------------------------------------------------
-# Comportamento do monitor
-# ---------------------------------------------------------------------------
-# De quantos em quantos minutos checar preços e cupons.
-# Mínimo de 10 porque a API do iFood tem limite de requisições.
-CHECK_INTERVAL_MIN = max(10, int(_get("CHECK_INTERVAL_MIN", "30")))
-
-# Categorias de cupom que geram alerta (ex.: "Restaurantes,Mercados"). Vazio = todas.
-NOTIFY_COUPON_CATEGORIES = {c.strip() for c in _get("NOTIFY_COUPON_CATEGORIES", "Restaurantes").split(",") if c.strip()}
-
-# ---------------------------------------------------------------------------
 # Site e banco
 # ---------------------------------------------------------------------------
 APP_PASSWORD = _get("APP_PASSWORD")          # senha do site (vazio = sem senha)
 DB_PATH = _get("DB_PATH", "data/radar.db")   # arquivo SQLite
-DEMO_MODE = _get("DEMO_MODE") == "1"         # 1 = usa dados falsos (para testar sem token)

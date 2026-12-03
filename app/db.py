@@ -5,11 +5,11 @@ Aqui ficam TODAS as consultas SQL do sistema, separadas por assunto.
 O resto do código só chama estas funções, sem escrever SQL.
 
 Tabelas:
-  kv              -> "chave = valor" para coisas soltas (tokens, coordenadas, offset da Central...)
+  kv              -> "chave = valor" para coisas soltas (ex.: offset dos botões da Central)
   watches         -> itens que você está monitorando
-  prices          -> histórico de preço de cada item (1 linha por checagem)
-  seen_vouchers   -> cupons que já vimos (para avisar só dos novos)
-  vouchers_cache  -> última lista de cupons baixada (para o site abrir rápido)
+  prices          -> histórico de preço de cada item (1 linha por captura)
+  menus           -> último cardápio lido de um HTML, por loja
+  html_files      -> HTMLs da pasta que já foram lidos (para não ler de novo)
   log             -> registro de atividade que aparece no rodapé do site
 """
 import json
@@ -34,16 +34,16 @@ CREATE TABLE IF NOT EXISTS watches (
   last_price    REAL,            -- preço na última checagem
   last_original REAL,            -- preço "de" quando está em promoção
   available     INTEGER DEFAULT 1,
-  last_checked  REAL,            -- timestamp da última checagem
+  last_checked  REAL,            -- timestamp da última captura com esse item
   alert_state   TEXT,            -- "assinatura" do último alerta, para não repetir o mesmo aviso
   created_at    REAL,
   UNIQUE(merchant_id, item_id)
 );
 
 CREATE TABLE IF NOT EXISTS prices (watch_id INTEGER, ts REAL, price REAL, original REAL);
-CREATE TABLE IF NOT EXISTS seen_vouchers (id TEXT PRIMARY KEY, ts REAL);
-CREATE TABLE IF NOT EXISTS vouchers_cache (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS log (ts REAL, level TEXT, msg TEXT);
+CREATE TABLE IF NOT EXISTS menus (merchant_id TEXT PRIMARY KEY, name TEXT, closed INTEGER, json TEXT, ts REAL, url TEXT);
+CREATE TABLE IF NOT EXISTS html_files (path TEXT PRIMARY KEY, mtime REAL, ts REAL, result TEXT);
 """
 
 # ---------------------------------------------------------------------------
@@ -62,6 +62,11 @@ def _db() -> sqlite3.Connection:
         _conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
         _conn.row_factory = sqlite3.Row  # linhas viram "dicionários"
         _conn.executescript(SCHEMA)
+        # Bancos criados por versões antigas não têm a coluna url em menus
+        try:
+            _conn.execute("ALTER TABLE menus ADD COLUMN url TEXT")
+        except sqlite3.OperationalError:
+            pass  # já existe
     return _conn
 
 
@@ -95,6 +100,16 @@ def kv_set(chave: str, valor) -> None:
     _exec("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (chave, valor))
 
 
+def store_hours(merchant_id: str) -> dict | None:
+    """Horário da loja lido do último HTML: {"2": ["17:30", "23:59"], ...} (segunda=0)."""
+    v = kv_get(f"horario:{merchant_id}")
+    return json.loads(v) if v else None
+
+
+def save_store_hours(merchant_id: str, horarios: dict) -> None:
+    kv_set(f"horario:{merchant_id}", json.dumps(horarios))
+
+
 # ---------------------------------------------------------------------------
 # watches: itens monitorados
 # ---------------------------------------------------------------------------
@@ -120,6 +135,12 @@ def update_watch_check(wid: int, price, original, available: bool, alert_state) 
     """Salva o resultado de uma checagem."""
     _exec("UPDATE watches SET last_price=?, last_original=?, available=?, last_checked=?, alert_state=? WHERE id=?",
           (price, original, int(available), time.time(), alert_state, wid))
+
+
+def rename_watch(wid: int, item_name: str, merchant_name: str | None) -> None:
+    """Troca o nome provisório ("Prato abc123") pelo nome real, quando ele aparece num HTML."""
+    _exec("UPDATE watches SET item_name=?, merchant_name=COALESCE(?, merchant_name) WHERE id=?",
+          (item_name, merchant_name, wid))
 
 
 def mark_unavailable(wid: int) -> None:
@@ -150,27 +171,46 @@ def price_history(wid: int, limite: int = 60) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# cupons
+# cardápios capturados dos HTMLs
 # ---------------------------------------------------------------------------
-def seen_voucher_ids() -> set[str]:
-    return {r["id"] for r in _query("SELECT id FROM seen_vouchers")}
+def save_menu(merchant_id: str, name: str | None, url: str | None, closed: bool, itens: list[dict]) -> None:
+    _exec("INSERT INTO menus(merchant_id, name, closed, json, ts, url) VALUES(?,?,?,?,?,?) "
+          "ON CONFLICT(merchant_id) DO UPDATE SET name=excluded.name, closed=excluded.closed, "
+          "json=excluded.json, ts=excluded.ts, url=excluded.url",
+          (merchant_id, name, int(closed), json.dumps(itens), time.time(), url))
 
 
-def mark_vouchers_seen(ids) -> None:
-    for vid in ids:
-        _exec("INSERT OR IGNORE INTO seen_vouchers VALUES(?,?)", (vid, time.time()))
+def _menu_dict(m: dict) -> dict:
+    return {"merchant_id": m["merchant_id"], "name": m["name"], "url": m.get("url"),
+            "closed": bool(m["closed"]), "items": json.loads(m["json"]), "ts": m["ts"]}
 
 
-def save_vouchers_cache(vouchers: list[dict]) -> None:
-    _exec("INSERT INTO vouchers_cache(id,json,ts) VALUES(1,?,?) "
-          "ON CONFLICT(id) DO UPDATE SET json=excluded.json, ts=excluded.ts",
-          (json.dumps(vouchers), time.time()))
+def load_menu(merchant_id: str) -> dict | None:
+    """Devolve {"merchant_id", "name", "url", "closed", "items", "ts"} ou None se a loja nunca foi capturada."""
+    linhas = _query("SELECT * FROM menus WHERE merchant_id=?", (merchant_id,))
+    return _menu_dict(linhas[0]) if linhas else None
 
 
-def load_vouchers_cache() -> tuple[list[dict], float] | None:
-    """Devolve (cupons, quando_foram_baixados) ou None se nunca baixou."""
-    linhas = _query("SELECT json, ts FROM vouchers_cache WHERE id=1")
-    return (json.loads(linhas[0]["json"]), linhas[0]["ts"]) if linhas else None
+def all_menus() -> list[dict]:
+    """Todos os cardápios capturados (usado na aba Promoções)."""
+    return [_menu_dict(m) for m in _query("SELECT * FROM menus ORDER BY ts DESC")]
+
+
+# ---------------------------------------------------------------------------
+# HTMLs já lidos
+# ---------------------------------------------------------------------------
+def html_seen(path: str, mtime: float) -> bool:
+    return bool(_query("SELECT 1 FROM html_files WHERE path=? AND mtime=?", (path, mtime)))
+
+
+def mark_html(path: str, mtime: float, result: str) -> None:
+    _exec("INSERT INTO html_files VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
+          "mtime=excluded.mtime, ts=excluded.ts, result=excluded.result", (path, mtime, time.time(), result))
+
+
+def last_html() -> dict | None:
+    linhas = _query("SELECT path, ts, result FROM html_files ORDER BY ts DESC LIMIT 1")
+    return linhas[0] if linhas else None
 
 
 # ---------------------------------------------------------------------------

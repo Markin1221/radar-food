@@ -1,134 +1,128 @@
 """
-monitor.py — O "motor" do sistema: junta iFood + banco + alertas.
+monitor.py — O "motor" do sistema.
 
-Fluxo de cada checagem (run_once):
-  1. check_watches(): para cada loja, baixa os itens e compara com o último preço
-     -> salva no histórico e manda alerta se tiver motivo (alerts.py)
-  2. check_coupons(): baixa os cupons e avisa dos que ainda não tínhamos visto
+Os preços vêm só dos HTMLs que o seu agendador salva (tools/htmls).
+loop() roda para sempre e, a cada SCAN_INTERVAL_SEC segundos:
+  1. html_import.varrer_pasta() lê os HTMLs novos -> chama check_one() para cada item monitorado
+  2. lê os toques nos botões da Central (ex.: "Parar de monitorar")
 
-loop() roda isso para sempre, a cada CHECK_INTERVAL_MIN minutos, e no meio do caminho
-lê os toques nos botões da Central (ex.: "Parar de monitorar").
+check_one() é onde o preço é gravado e o alerta é decidido (regras em alerts.py).
 """
 import asyncio
-import json
+import os
 import time
+from datetime import datetime
 
-from . import alerts, central, config, db
-from .ifood import IfoodClient, IfoodError
-from .parsers import address_coords, merchant_id_from_url, parse_item, parse_voucher, store_name_from_url
-
-# Estado da última checagem (aparece no topo do site)
-status = {"last_run": None, "last_error": None, "running": False, "next_run": None}
-
-_client = None  # cliente do iFood, criado uma vez só
+from . import alerts, central, config, db, html_import
+from .parsers import dish_id_from_url, dish_url, merchant_id_from_url, store_name_from_url
 
 
-# ---------------------------------------------------------------------------
-# Cliente do iFood
-# ---------------------------------------------------------------------------
-def _save_tokens(access: str, refresh: str) -> None:
-    """Guarda os tokens renovados no banco, para sobreviver a reinícios."""
-    db.kv_set("access_token", access)
-    db.kv_set("refresh_token", refresh)
+class RadarError(Exception):
+    """Erro com mensagem para mostrar no site."""
 
 
-def client():
-    """Devolve o cliente do iFood (ou o falso, em modo demo)."""
-    global _client
-    if _client is not None:
-        return _client
-
-    if config.DEMO_MODE:
-        from .demo import DemoClient
-        _client = DemoClient()
-        return _client
-
-    if not config.IFOOD_REFRESH_TOKEN and not db.kv_get("refresh_token"):
-        raise IfoodError("Configure IFOOD_REFRESH_TOKEN e IFOOD_DEVICE_ID no .env")
-    if not config.IFOOD_DEVICE_ID:
-        raise IfoodError("Configure IFOOD_DEVICE_ID no .env")
-
-    # Qual refresh token usar? O do banco é o mais novo (o iFood troca a cada renovação).
-    # Mas se você colou um token NOVO no .env, ele vence o do banco.
-    refresh = db.kv_get("refresh_token") or config.IFOOD_REFRESH_TOKEN
-    if config.IFOOD_REFRESH_TOKEN and config.IFOOD_REFRESH_TOKEN != db.kv_get("env_refresh"):
-        db.kv_set("env_refresh", config.IFOOD_REFRESH_TOKEN)
-        db.kv_set("access_token", "")
-        refresh = config.IFOOD_REFRESH_TOKEN
-
-    _client = IfoodClient(refresh, config.IFOOD_DEVICE_ID,
-                          access_token=db.kv_get("access_token") or None, on_tokens=_save_tokens)
-    return _client
-
-
-async def coords() -> tuple[float, float]:
-    """Latitude/longitude: do .env, ou do cache, ou do 1º endereço da conta."""
-    if config.LAT is not None and config.LON is not None:
-        return config.LAT, config.LON
-    salvo = db.kv_get("coords")
-    if salvo:
-        return tuple(json.loads(salvo))
-    c = address_coords(await client().addresses())
-    if not c:
-        raise IfoodError("Não achei endereço na conta; defina LAT e LON no .env")
-    db.kv_set("coords", json.dumps(c))
-    return c
+# Estado da última varredura (aparece no topo do site)
+status = {"last_run": None, "last_error": None, "running": False}
 
 
 # ---------------------------------------------------------------------------
-# Buscar loja (tela "Adicionar item")
+# Tela "Adicionar item"
 # ---------------------------------------------------------------------------
-async def store_items(link: str) -> dict:
-    """Recebe o link da loja e devolve o nome dela e os itens com preço."""
+def store_items(link: str) -> dict:
+    """Cardápio da loja, a partir do último HTML capturado dela."""
     mid = merchant_id_from_url(link)
     if not mid:
-        raise IfoodError("Link de loja inválido (não achei o ID da loja)")
+        raise RadarError("Link inválido (não achei o ID da loja)")
+    menu = db.load_menu(mid)
+    if not menu:
+        raise RadarError("Essa loja ainda não foi capturada. Use o link de um prato (com ?prato=) "
+                         "para monitorar direto, ou espere o agendador salvar um HTML dela.")
+    return {"merchant_id": mid, "merchant_name": menu["name"] or store_name_from_url(link),
+            "open": not menu["closed"], "items": menu["items"], "captured_at": menu["ts"]}
 
-    itens = await client().my_items(mid)
 
-    # Info da loja (nome, aberta/fechada) é só enfeite: se falhar, seguimos com os itens.
-    info = {}
+def watch_from_link(link: str, target_price: float | None) -> int:
+    """Monitora um prato pelo link (?prato=<id>).
+    O nome vem do último HTML da loja; se ainda não tiver, fica "Prato <id>"
+    e é trocado pelo nome real na primeira captura (html_import.py)."""
+    mid, pid = merchant_id_from_url(link), dish_id_from_url(link)
+    if not mid or not pid:
+        raise RadarError("O link precisa ser de um prato (abra o prato no iFood e copie o link com ?prato=)")
+    menu = db.load_menu(mid) or {}
+    item = next((i for i in menu.get("items", []) if str(i["id"]) == pid), None)
+    nome = (item or {}).get("name") or f"Prato {pid[:8]}"
+    return db.add_watch(mid, menu.get("name") or store_name_from_url(link), dish_url(link, pid), pid, nome,
+                        target_price, (item or {}).get("price"))
+
+
+# ---------------------------------------------------------------------------
+# Agendador (tools/agendador.py + tools/preco_prato.py)
+# ---------------------------------------------------------------------------
+def agendador():
+    """O módulo do agendador, salvando os HTMLs na pasta que o Radar lê."""
+    from tools import agendador as ag  # import aqui: só carrega o nodriver se for usar
+    ag.PASTA_HTML = os.path.abspath(config.HTML_DIR)
+    return ag
+
+
+def horario_loja(link: str) -> dict | None:
+    """Horário de funcionamento da loja do link (None = ainda não capturada)."""
+    mid = merchant_id_from_url(link or "")
+    return db.store_hours(mid) if mid else None
+
+
+def proxima_coleta(link: str) -> float | None:
+    """Quando o agendador vai abrir esse prato de novo (timestamp)."""
+    if not config.AGENDADOR_ATIVO:
+        return None
     try:
-        lat, lon = await coords()
-        info = await client().merchant_live(mid, lat, lon) or {}
-    except IfoodError as e:
-        db.log("warn", f"Info da loja {mid[:8]}: {e}")
+        ag = agendador()
+        t = ag.proximo_horario(datetime.now(ag.FUSO), horario_loja(link))
+        return t.timestamp() if t else None
+    except Exception:
+        return None
 
-    return {
-        "merchant_id": mid,
-        "merchant_name": info.get("name") or store_name_from_url(link),
-        "open": info.get("available"),
-        "items": [parse_item(i) for i in itens],
-    }
+
+async def capturar_agora(link: str) -> dict:
+    """Abre o prato no iFood agora, salva o HTML e já aplica o preço (leva ~30 s)."""
+    r = await asyncio.to_thread(agendador().coletar, link)
+    if r.get("html_arq"):
+        # mesmo caminho que o varrer_pasta usa, para não ler o arquivo duas vezes
+        await html_import.processar_um(os.path.join(config.HTML_DIR, os.path.basename(r["html_arq"])))
+    return r
 
 
 # ---------------------------------------------------------------------------
-# Checagem de preços
+# Aba "Promoções": itens com preço "de" em todos os cardápios capturados
 # ---------------------------------------------------------------------------
-async def check_watches() -> None:
-    # Agrupa os itens por loja: 1 requisição por loja, não por item.
-    por_loja: dict[str, list[dict]] = {}
-    for w in db.list_watches():
-        por_loja.setdefault(w["merchant_id"], []).append(w)
+def promotions() -> list[dict]:
+    monitorados = {(w["merchant_id"], str(w["item_id"])) for w in db.list_watches()}
+    promos = []
+    for menu in db.all_menus():
+        for i in menu["items"]:
+            if not i.get("original_price") or i.get("price") is None:
+                continue
+            promos.append({
+                **i,
+                "discount_pct": round((1 - i["price"] / i["original_price"]) * 100),
+                "merchant_id": menu["merchant_id"],
+                "merchant_name": menu["name"],
+                "url": dish_url(menu["url"], i["id"]) if menu["url"] else None,
+                "captured_at": menu["ts"],
+                "watched": (menu["merchant_id"], str(i["id"])) in monitorados,
+            })
+    return sorted(promos, key=lambda p: -p["discount_pct"])
 
-    for mid, watches in por_loja.items():
-        try:
-            itens = {str(i["id"]): i for i in map(parse_item, await client().my_items(mid))}
-        except IfoodError as e:
-            db.log("error", f"Loja {watches[0]['merchant_name']}: {e}")
-            continue  # uma loja com erro não impede as outras
 
-        for w in watches:
-            await _check_one(w, itens.get(str(w["item_id"])))
-
-
-async def _check_one(w: dict, item: dict | None) -> None:
-    """Atualiza um item monitorado e avisa se for o caso."""
-    if not item or item["price"] is None:
-        db.mark_unavailable(w["id"])  # sumiu do cardápio ou está sem preço
-        return
-
+# ---------------------------------------------------------------------------
+# Preço novo de um item monitorado
+# ---------------------------------------------------------------------------
+async def check_one(w: dict, item: dict) -> None:
+    """Grava o preço no histórico e avisa na Central se tiver motivo.
+    item: {"price", "original_price", "available"}"""
     price, original = item["price"], item["original_price"]
+    if price is None:
+        return
     db.add_price(w["id"], price, original)
 
     motivos = alerts.price_reasons(price, original, w["target_price"], w["last_price"])
@@ -139,32 +133,6 @@ async def _check_one(w: dict, item: dict | None) -> None:
     if motivos and assinatura != w["alert_state"]:
         msg = alerts.price_message(w, price, motivos)
         await central.notify(msg["texto"], msg["prioridade"], msg["botoes"], msg["payload"])
-
-
-# ---------------------------------------------------------------------------
-# Cupons
-# ---------------------------------------------------------------------------
-async def check_coupons(avisar: bool = True) -> list[dict]:
-    """Baixa os cupons disponíveis, salva no cache e avisa dos novos."""
-    lat, lon = await coords()
-    cupons = [parse_voucher(v) for v in await client().vouchers(lat, lon)]
-    disponiveis = [c for c in cupons if c["status"] == "AVAILABLE"]
-    db.save_vouchers_cache(disponiveis)
-
-    primeira_vez = db.kv_get("vouchers_init") is None  # na 1ª vez só registra, não avisa (evita spam)
-    ja_vistos = db.seen_voucher_ids()
-    novos = [c for c in disponiveis if c["id"] and c["id"] not in ja_vistos]
-    db.mark_vouchers_seen(c["id"] for c in novos)
-    db.kv_set("vouchers_init", "1")
-
-    # Filtra pelas categorias escolhidas no .env (NOTIFY_COUPON_CATEGORIES)
-    if config.NOTIFY_COUPON_CATEGORIES:
-        novos = [c for c in novos if c["category"] in config.NOTIFY_COUPON_CATEGORIES]
-
-    if avisar and not primeira_vez and novos:
-        msg = alerts.coupons_message(novos)
-        await central.notify(msg["texto"], msg["prioridade"], msg["botoes"])
-    return disponiveis
 
 
 # ---------------------------------------------------------------------------
@@ -182,31 +150,28 @@ async def on_button(dado: str) -> str:
 # Execução
 # ---------------------------------------------------------------------------
 async def run_once() -> None:
-    """Uma checagem completa. Ignora se já tiver outra rodando."""
+    """Uma varredura da pasta. Ignora se já tiver outra rodando."""
     if status["running"]:
         return
     status["running"] = True
     try:
-        await check_watches()
-        await check_coupons()
+        await html_import.varrer_pasta()
         status["last_error"] = None
     except Exception as e:
         status["last_error"] = str(e)
-        db.log("error", f"Checagem falhou: {e}")
+        db.log("error", f"Pasta de HTMLs: {e}")
     finally:
         status["running"] = False
         status["last_run"] = time.time()
 
 
 async def loop() -> None:
-    """Roda para sempre: checa, espera o intervalo (lendo botões a cada 30 s), repete."""
+    """Roda para sempre: lê a pasta e os botões da Central a cada SCAN_INTERVAL_SEC segundos."""
     while True:
         await run_once()
-        status["next_run"] = time.time() + config.CHECK_INTERVAL_MIN * 60
-        while time.time() < status["next_run"]:
-            if central.enabled():
-                try:
-                    await central.poll_button_taps(on_button)
-                except Exception as e:
-                    db.log("warn", f"getUpdates: {e}")
-            await asyncio.sleep(30)
+        if central.enabled():
+            try:
+                await central.poll_button_taps(on_button)
+            except Exception as e:
+                db.log("warn", f"getUpdates: {e}")
+        await asyncio.sleep(config.SCAN_INTERVAL_SEC)
